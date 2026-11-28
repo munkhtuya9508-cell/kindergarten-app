@@ -97,7 +97,7 @@ interface MediaItem {
   name?: string;
 }
 
-// Ямар ч бүтэцтэй хадгалагдсан зураг, бичлэгийг таньж ялгах функц
+// Ажиглалт болон ярилцлагад хавсаргасан бүх төрлийн зураг, бичлэгийг таньж ялгах функц
 function extractMedia(record: any): MediaItem[] {
   if (!record) return [];
   const results: MediaItem[] = [];
@@ -127,14 +127,16 @@ function extractMedia(record: any): MediaItem[] {
     }
   };
 
-  const arrayFields = [record.mediaList, record.media, record.files, record.images, record.attachments];
+  // Бүх боломжит массивын талбаруудыг шалгах
+  const arrayFields = [record.mediaList, record.media, record.files, record.images, record.attachments, record.photos];
   for (const arr of arrayFields) {
     if (Array.isArray(arr)) {
       arr.forEach(pushItem);
     }
   }
 
-  const singleFields = [record.image, record.photo, record.video, record.mediaUrl, record.file];
+  // Дан зураг/бичлэгийн талбаруудыг шалгах
+  const singleFields = [record.image, record.photo, record.video, record.mediaUrl, record.file, record.img];
   for (const item of singleFields) {
     if (item && !Array.isArray(item)) {
       pushItem(item);
@@ -144,7 +146,6 @@ function extractMedia(record: any): MediaItem[] {
   return results;
 }
 
-// Хүүхдийн нэр таарч байгаа эсэхийг уян хатан шалгах
 function isSameChild(recordChild: string | undefined, targetChild: string, baseName?: string): boolean {
   if (!recordChild) return false;
   const cleanRecord = recordChild.trim();
@@ -173,7 +174,6 @@ export default function ReportsPage() {
 
   useEffect(() => {
     async function loadAllData() {
-      // IndexedDB болон localStorage хоёулангаас нь унших
       const idbChildren = await getStorageData<any[]>("app_children", []);
       let localChildren: any[] = [];
       try {
@@ -191,7 +191,7 @@ export default function ReportsPage() {
       });
       setChildren(mergedChildren);
 
-      // Ажиглалтын өгөгдлийг IndexedDB + localStorage-ээс нэгтгэх
+      // IndexedDB болон localStorage хоёулангаас ажиглалтын бүртгэлийг унших
       const idbObs = await getStorageData<any[]>("app_observations", []);
       let localObs: any[] = [];
       try {
@@ -206,7 +206,7 @@ export default function ReportsPage() {
       });
       setObservations(Array.from(obsMap.values()));
 
-      // Ярилцлагын өгөгдлийг IndexedDB + localStorage-ээс нэгтгэх
+      // IndexedDB болон localStorage хоёулангаас ярилцлагын бүртгэлийг унших
       const idbInt = await getStorageData<any[]>("app_interviews", []);
       let localInt: any[] = [];
       try {
@@ -618,7 +618,7 @@ export default function ReportsPage() {
               </div>
             ) : (
               /* =====================================================================
-                 ХҮҮХЭД БҮРЭЭР (SINGLE) ХАРАХ ХЭСЭГ — ДҮГНЭЛТ ДЭЭР ЗУРАГ, БИЧЛЭГ ГАРНА
+                 ХҮҮХЭД БҮРЭЭР (SINGLE) ХАРАХ ХЭСЭГ — АЖИГЛАЛТ #1, #2 БҮРИЙН ДООР ЗУРАГ ГАРНА
                  ===================================================================== */
               <div className="space-y-6">
                 <div className="border-b-2 border-pink-500 pb-4 flex justify-between items-end">
@@ -635,8 +635,8 @@ export default function ReportsPage() {
                   </div>
                 </div>
 
-                {/* НЭГДСЭН ДҮГНЭЛТ БА ХҮҮХДИЙН ЗУРАГ, БИЧЛЭГ */}
-                <div className="summary-box space-y-3">
+                {/* НЭГДСЭН ДҮГНЭЛТ */}
+                <div className="summary-box space-y-2.5">
                   <h3 className="text-sm font-bold text-pink-700">
                     📌 {selectedMonthName} — Ажиглалт ба медиа баримтад тулгуурласан дэлгэрэнгүй дүгнэлт
                   </h3>
@@ -652,53 +652,9 @@ export default function ReportsPage() {
                     • Багшийн нэгдсэн дүгнэлт: Суралцагч {selectedChild} нь {selectedMonthName}д цуглуулсан{" "}
                     {totalSingleMediaCount} нэгж бодит баримтаар танин мэдэхүй болон нийгэмшихүйн хөгжилд тодорхой ахиц үзүүлсэн байна.
                   </p>
-
-                  {/* ДҮГНЭЛТИЙН ДООРХ ХҮҮХДИЙН БОДИТ ЗУРАГ, БИЧЛЭГИЙН ЦОМОГ */}
-                  <div className="pt-3 border-t border-pink-200/70">
-                    <p className="text-xs font-bold text-pink-700 mb-2.5 flex items-center gap-1.5">
-                      <ImageIcon size={15} /> Дүгнэлтийг баталгаажуулах хүүхдийн бодит зураг, бичлэг ({allSingleMedia.length} нэгж):
-                    </p>
-                    {allSingleMedia.length > 0 ? (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                        {allSingleMedia.map((m, mIdx) => (
-                          <div
-                            key={mIdx}
-                            className="aspect-video rounded-xl border border-pink-200 overflow-hidden bg-black/5 shadow-sm flex items-center justify-center"
-                          >
-                            {m.type === "image" ? (
-                              <img
-                                src={m.url}
-                                alt={`Хүүхдийн зураг ${mIdx + 1}`}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : m.type === "video" ? (
-                              <video
-                                src={m.url}
-                                controls
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <a
-                                href={m.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-xs font-bold text-blue-600 underline p-2 text-center"
-                              >
-                                📄 {m.name || "PDF баримт харах"}
-                              </a>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-gray-500 italic">
-                        Энэ сарын ажиглалт, ярилцлагад зураг эсвэл бичлэг хавсаргаагүй байна.
-                      </p>
-                    )}
-                  </div>
                 </div>
 
-                {/* 1. АЖИГЛАЛТЫН ТЭМДЭГЛЭЛҮҮД + ТУС БҮРИЙН ЗУРАГ/БИЧЛЭГ */}
+                {/* 1. АЖИГЛАЛТЫН ТЭМДЭГЛЭЛҮҮД (Ажиглалт #1, #2, #3 тус бүрийн доор зураг гарна) */}
                 <div className="space-y-3">
                   <h3 className="text-xs font-bold text-gray-800 border-b border-gray-200 pb-1">
                     1. Ажиглалтын тэмдэглэлүүд ({currentObs.length})
@@ -707,35 +663,41 @@ export default function ReportsPage() {
                     currentObs.map((obs, idx) => {
                       const obsMedia = extractMedia(obs);
                       return (
-                        <div key={idx} className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-2.5">
+                        <div key={idx} className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-3">
                           <div className="flex justify-between text-xs font-bold text-pink-600">
                             <span>Ажиглалт #{idx + 1}</span>
                             <span className="text-gray-400 font-normal">{obs.date}</span>
                           </div>
                           <p className="text-xs text-gray-700 leading-relaxed">{obs.note}</p>
 
+                          {/* Ажиглалт #idx бүрийн хүүхдийн зураг, бичлэг */}
                           {obsMedia.length > 0 && (
-                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 pt-1">
-                              {obsMedia.map((m, mIdx) => (
-                                <div
-                                  key={mIdx}
-                                  className="aspect-video rounded-lg border border-gray-300 overflow-hidden bg-black/5"
-                                >
-                                  {m.type === "image" ? (
-                                    <img
-                                      src={m.url}
-                                      alt={`Ажиглалт ${idx + 1} зураг`}
-                                      className="w-full h-full object-cover"
-                                    />
-                                  ) : (
-                                    <video
-                                      src={m.url}
-                                      controls
-                                      className="w-full h-full object-cover"
-                                    />
-                                  )}
-                                </div>
-                              ))}
+                            <div className="pt-2 border-t border-gray-200/70">
+                              <p className="text-[11px] font-semibold text-gray-500 mb-2 flex items-center gap-1">
+                                <ImageIcon size={12} className="text-pink-500" /> Хавсаргасан зураг, бичлэг ({obsMedia.length}):
+                              </p>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                                {obsMedia.map((m, mIdx) => (
+                                  <div
+                                    key={mIdx}
+                                    className="aspect-video rounded-lg border border-gray-300 overflow-hidden bg-white shadow-sm"
+                                  >
+                                    {m.type === "image" ? (
+                                      <img
+                                        src={m.url}
+                                        alt={`Ажиглалт ${idx + 1} зураг ${mIdx + 1}`}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <video
+                                        src={m.url}
+                                        controls
+                                        className="w-full h-full object-cover"
+                                      />
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
                             </div>
                           )}
                         </div>
@@ -746,7 +708,7 @@ export default function ReportsPage() {
                   )}
                 </div>
 
-                {/* 2. ЯРИЛЦЛАГЫН ТЭМДЭГЛЭЛҮҮД + ТУС БҮРИЙН МЕДИА/PDF */}
+                {/* 2. ЯРИЛЦЛАГЫН ТЭМДЭГЛЭЛҮҮД (Ярилцлага #1, #2 тус бүрийн доор зураг, бичлэг, PDF гарна) */}
                 <div className="space-y-3 pt-2">
                   <h3 className="text-xs font-bold text-gray-800 border-b border-gray-200 pb-1">
                     2. Ярилцлагын тэмдэглэлүүд ({currentInt.length})
@@ -755,7 +717,7 @@ export default function ReportsPage() {
                     currentInt.map((item, idx) => {
                       const intMedia = extractMedia(item);
                       return (
-                        <div key={idx} className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-2.5">
+                        <div key={idx} className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-3">
                           <div className="flex justify-between text-xs font-bold text-pink-600">
                             <span>Ярилцлага #{idx + 1} ({item.type})</span>
                             <span className="text-gray-400 font-normal">{item.date}</span>
@@ -763,36 +725,41 @@ export default function ReportsPage() {
                           <p className="text-xs text-gray-700 leading-relaxed">{item.note}</p>
 
                           {intMedia.length > 0 && (
-                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 pt-1">
-                              {intMedia.map((m, mIdx) => (
-                                <div
-                                  key={mIdx}
-                                  className="aspect-video rounded-lg border border-gray-300 overflow-hidden bg-black/5 flex items-center justify-center"
-                                >
-                                  {m.type === "image" ? (
-                                    <img
-                                      src={m.url}
-                                      alt={`Ярилцлага ${idx + 1} зураг`}
-                                      className="w-full h-full object-cover"
-                                    />
-                                  ) : m.type === "video" ? (
-                                    <video
-                                      src={m.url}
-                                      controls
-                                      className="w-full h-full object-cover"
-                                    />
-                                  ) : (
-                                    <a
-                                      href={m.url}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="text-xs font-bold text-blue-600 underline p-2 text-center"
-                                    >
-                                      📄 {m.name || "PDF баримт харах"}
-                                    </a>
-                                  )}
-                                </div>
-                              ))}
+                            <div className="pt-2 border-t border-gray-200/70">
+                              <p className="text-[11px] font-semibold text-gray-500 mb-2 flex items-center gap-1">
+                                <ImageIcon size={12} className="text-pink-500" /> Хавсаргасан баримт ({intMedia.length}):
+                              </p>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                                {intMedia.map((m, mIdx) => (
+                                  <div
+                                    key={mIdx}
+                                    className="aspect-video rounded-lg border border-gray-300 overflow-hidden bg-white shadow-sm flex items-center justify-center"
+                                  >
+                                    {m.type === "image" ? (
+                                      <img
+                                        src={m.url}
+                                        alt={`Ярилцлага ${idx + 1} зураг ${mIdx + 1}`}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : m.type === "video" ? (
+                                      <video
+                                        src={m.url}
+                                        controls
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <a
+                                        href={m.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-xs font-bold text-blue-600 underline p-2 text-center"
+                                      >
+                                        📄 {m.name || "PDF баримт харах"}
+                                      </a>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
                             </div>
                           )}
                         </div>
