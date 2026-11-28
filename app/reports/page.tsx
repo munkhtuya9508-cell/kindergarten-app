@@ -16,6 +16,7 @@ import {
   FileDown,
   Image as ImageIcon,
 } from "lucide-react";
+import { getStorageData } from "@/lib/storage";
 
 // 49 Шалгуур үзүүлэлтийн жагсаалт
 const EVALUATION_CRITERIA = [
@@ -33,7 +34,7 @@ const EVALUATION_CRITERIA = [
   { id: 9, category: "Чадвар", title: "9. Вандан сандал дээгүүр алхахдаа гарын хөдөлгөөнийг хослуулдаг." },
   { id: 10, category: "Чадвар", title: "10. 7-8 саадыг сүлжиж гүйдэг (10 метр зайд)." },
   { id: 11, category: "Чадвар", title: "11. Вандан сандал дээр элгээр гулсаж мөлхдөг." },
-  { id: 12, category: "Чадвар", title: "12. 30 см өндөртэй тавцан дээрээс техникийн дагуу үсэрч буудаг." },
+  { id: 12, category: "Чадвар", title: "12. 30 см өндөр тавцан дээрээс техникийн дагуу үсэрч буудаг." },
   { id: 13, category: "Чадвар", title: "13. 1.5-2 метр зайд бөмбөгийг газарт ойлгож өгөх, барьж авдаг." },
   { id: 14, category: "Чадвар", title: "14. Тодорхой үйл, үйлдлийг хийж чадах, чадахгүй шалтгаанаа тайлбарладаг." },
   { id: 15, category: "Чадвар", title: "15. Өөрийн хэрэгцээгээ илэрхийлдэг." },
@@ -63,14 +64,14 @@ const EVALUATION_CRITERIA = [
   { id: 37, category: "Төлөвшил", title: "37. Хувийн ариун цэвэр сахихын ач холбогдлыг ойлгож, тогтмол дагаж мөрддөг." },
   { id: 38, category: "Төлөвшил", title: "38. Хоол хүнс, зууш бэлтгэхэд өөрийн хэмжээнд оролцож тусалдаг." },
   { id: 39, category: "Төлөвшил", title: "39. Бохирдсон хоолны хэрэгслийг насанд хүрэгчидтэй хамтран цэвэрлэдэг." },
-  { id: 40, category: "Төлөвшил", title: "40. Ухаалаг төхөөрөмжийг хэрэглэх үедээ бусдын заавар, дүрмийг мөрддөг." },
+  { id: 40, category: "Төлөвшил", title: "40. Ухаалаг төхөөрөмж хэрэглэх үедээ бусдын заавар, дүрмийг мөрддөг." },
   { id: 41, category: "Төлөвшил", title: "41. Тоглоомын дүрэм баримтлан хамтран тоглодог." },
   { id: 42, category: "Төлөвшил", title: "42. Гэр бүл, цэцэрлэг, анги, олон нийтийн газарт тогтсон дүрмийг баримталдаг." },
-  { id: 43, category: "Төлөвшил", title: "43. Өөрийнх нь үйлдэл бусдын сэтгэлийн хөдөлгөөнд нөлөөлж буйг мэдэж зохицон харилцдаг." },
+  { id: 43, category: "Төлөвшил", title: "43. Өөрийн үйлдэл бусдын сэтгэлийн хөдөлгөөнд нөлөөлж буйг мэдэж зохицон харилцдаг." },
   { id: 44, category: "Төлөвшил", title: "44. Харилцан ярианд идэвх санаачилгатай оролцдог." },
   { id: 45, category: "Төлөвшил", title: "45. Амьтдыг хайрлан хамгаалдаг." },
   { id: 46, category: "Төлөвшил", title: "46. Бусдын сонирхол, ялгаатай байдалд хүндэтгэлтэй ханддаг." },
-  { id: 47, category: "Төлөвшил", title: "47. Орчиндоо хариуцлагатай байж, хог ангилж, байгаль бохирдуулахгүй байх үйлийг хийдэг." },
+  { id: 47, category: "Төлөвшил", title: "47. Орчиндоо хариуцлагатай байж, хог ангилан, байгаль бохирдуулахгүй байх үйлийг хийдэг." },
   { id: 48, category: "Төлөвшил", title: "48. Үндэсний соёл, зан заншлын зарим үйлийг бие даан болон хамтран хийдэг." },
   { id: 49, category: "Төлөвшил", title: "49. Дүрийн зан чанарын талаар харилцан ярилцдаг." },
 ];
@@ -96,7 +97,7 @@ export default function ReportsPage() {
   const [interviews, setInterviews] = useState<any[]>([]);
 
   const [reportType, setReportType] = useState<"criteria" | "logs">("logs");
-  const [reportScope, setReportScope] = useState<"single" | "class">("class");
+  const [reportScope, setReportScope] = useState<"single" | "class">("single");
 
   const [selectedChild, setSelectedChild] = useState<string>("");
   const [selectedMonth, setSelectedMonth] = useState<string>(
@@ -106,39 +107,28 @@ export default function ReportsPage() {
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   useEffect(() => {
-    const savedChildren = localStorage.getItem("app_children");
-    const savedObs = localStorage.getItem("app_observations");
-    const savedInt = localStorage.getItem("app_interviews");
+    async function loadAllData() {
+      const loadedChildren = await getStorageData<any[]>("app_children", []);
+      loadedChildren.sort((a: any, b: any) => {
+        const getFirstName = (name: string) => {
+          const parts = name.trim().split(" ");
+          return parts.length > 1 ? parts.slice(1).join(" ") : name;
+        };
+        return getFirstName(a.name).localeCompare(getFirstName(b.name), "mn");
+      });
+      setChildren(loadedChildren);
 
-    let loadedChildren: any[] = [];
-    if (savedChildren) {
-      try {
-        loadedChildren = JSON.parse(savedChildren).sort((a: any, b: any) => {
-          const getFirstName = (name: string) => {
-            const parts = name.trim().split(" ");
-            return parts.length > 1 ? parts.slice(1).join(" ") : name;
-          };
-          return getFirstName(a.name).localeCompare(getFirstName(b.name), "mn");
-        });
-        setChildren(loadedChildren);
-      } catch (e) {}
-    }
+      const savedObs = await getStorageData<any[]>("app_observations", []);
+      setObservations(savedObs);
 
-    if (savedObs) {
-      try {
-        setObservations(JSON.parse(savedObs));
-      } catch (e) {}
-    }
+      const savedInt = await getStorageData<any[]>("app_interviews", []);
+      setInterviews(savedInt);
 
-    if (savedInt) {
-      try {
-        setInterviews(JSON.parse(savedInt));
-      } catch (e) {}
+      if (loadedChildren.length > 0) {
+        setSelectedChild(`${loadedChildren[0].name} (${loadedChildren[0].group})`);
+      }
     }
-
-    if (loadedChildren.length > 0) {
-      setSelectedChild(`${loadedChildren[0].name} (${loadedChildren[0].group})`);
-    }
+    loadAllData();
   }, []);
 
   const monthObs = observations.filter((o) => (o.date ? o.date.split("-")[1] === selectedMonth : true));
@@ -147,9 +137,10 @@ export default function ReportsPage() {
   const currentObs = monthObs.filter((o) => o.child === selectedChild);
   const currentInt = monthInt.filter((i) => i.child === selectedChild);
 
-  const currentObsMediaCount = currentObs.reduce((acc, curr) => acc + (curr.mediaList?.length || 0), 0);
-  const currentIntMediaCount = currentInt.reduce((acc, curr) => acc + (curr.mediaList?.length || 0), 0);
-  const totalSingleMediaCount = currentObsMediaCount + currentIntMediaCount;
+  const currentObsMedia = currentObs.flatMap((o) => o.mediaList || []);
+  const currentIntMedia = currentInt.flatMap((i) => i.mediaList || []);
+  const allSingleMedia = [...currentObsMedia, ...currentIntMedia];
+  const totalSingleMediaCount = allSingleMedia.length;
 
   const totalClassObsMedia = monthObs.reduce((acc, curr) => acc + (curr.mediaList?.length || 0), 0);
   const totalClassIntMedia = monthInt.reduce((acc, curr) => acc + (curr.mediaList?.length || 0), 0);
@@ -157,12 +148,12 @@ export default function ReportsPage() {
 
   const selectedMonthName = MONTHS.find((m) => m.value === selectedMonth)?.label || "";
 
-  // 1. ХЭВЛЭХ ҮЙЛДЭЛ (Тусдаа - Браузерын print цонх)
+  // 1. ХЭВЛЭХ ҮЙЛДЭЛ
   const handlePrint = () => {
     window.print();
   };
 
-  // 2. PDF ТАТАХ ҮЙЛДЭЛ (Тусдаа - html2pdf.js)
+  // 2. PDF ТАТАХ ҮЙЛДЭЛ
   const handleDownloadPDF = async () => {
     const reportElement = document.getElementById("printable-report");
     if (!reportElement) return;
@@ -170,7 +161,7 @@ export default function ReportsPage() {
     try {
       setIsGeneratingPdf(true);
       const html2pdf = (await import("html2pdf.js")).default;
-      
+
       const fileName = `Тайлан_${reportType === "criteria" ? "49_Шалгуур" : "Ажиглалт_Ярилцлага"}_${
         reportScope === "single" ? selectedChild.replace(/\s+/g, "_") : "Бүлгийн_Нэгтгэл"
       }_${selectedMonth}_сар.pdf`;
@@ -186,7 +177,7 @@ export default function ReportsPage() {
       await html2pdf().set(opt).from(reportElement).save();
     } catch (error) {
       console.error("PDF үүсгэхэд алдаа гарлаа:", error);
-      alert("PDF үүсгэхэд алдаа гарлаа. Та 'Хэвлэх' товчийг ашиглаж болно.");
+      alert("PDF үүсгэхэд алдаа гарлаа. Та 'Хэвлэх' товчийг ашиглаж PDF-ээр хадгална уу.");
     } finally {
       setIsGeneratingPdf(false);
     }
@@ -201,9 +192,9 @@ export default function ReportsPage() {
       <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
       <head>
         <meta charset='utf-8'>
-        <title>Тайлан</title>
+        <title>Суралцагчдын хөгжлийн нэгдсэн тайлан</title>
         <style>
-          body { font-family: 'Arial', sans-serif; font-size: 11pt; line-height: 1.5; color: #111827; }
+          body { font-family: 'Arial', sans-serif; font-size: 11pt; line-height: 1.6; color: #111827; }
           .header { font-size: 16pt; font-weight: bold; color: #db2777; margin-bottom: 5px; }
           .subtitle { font-size: 11pt; font-weight: bold; color: #4b5563; margin-bottom: 15px; }
           .summary-box { background-color: #fdf2f8; border: 1px solid #fbcfe8; padding: 12px; margin-bottom: 15px; border-radius: 6px; }
@@ -242,7 +233,7 @@ export default function ReportsPage() {
               Тайлан ба Үнэлгээ 📜
             </h1>
             <p className="text-xs text-gray-400 mt-1">
-              Бодит зураг, бичлэг болон тэмдэглэлд тулгуурласан суралцагч бүрийн дэлгэрэнгүй нэгтгэсэн тайлан
+              Бодит зураг, бичлэг болон тэмдэглэлд тулгуурласан суралцагч бүрийн дэлгэрэнгүй тайлан
             </p>
           </div>
 
@@ -267,7 +258,7 @@ export default function ReportsPage() {
             <div className="flex items-center bg-white p-1 rounded-xl border border-gray-200 shadow-sm text-xs">
               <button
                 onClick={() => setReportScope("class")}
-                className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition ${
+                className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition cursor-pointer ${
                   reportScope === "class" ? "bg-pink-500 text-white" : "text-gray-600 hover:bg-gray-100"
                 }`}
               >
@@ -275,7 +266,7 @@ export default function ReportsPage() {
               </button>
               <button
                 onClick={() => setReportScope("single")}
-                className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition ${
+                className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition cursor-pointer ${
                   reportScope === "single" ? "bg-pink-500 text-white" : "text-gray-600 hover:bg-gray-100"
                 }`}
               >
@@ -308,7 +299,7 @@ export default function ReportsPage() {
               <Download size={15} /> Word (.docx)
             </button>
 
-            {/* PDF ТАТАХ (ТУСДАА УЛААН ТОВЧ) */}
+            {/* PDF ТАТАХ */}
             <button
               onClick={handleDownloadPDF}
               disabled={isGeneratingPdf}
@@ -317,7 +308,7 @@ export default function ReportsPage() {
               <FileDown size={15} /> {isGeneratingPdf ? "PDF бэлтгэж байна..." : "PDF татах"}
             </button>
 
-            {/* ХЭВЛЭХ (ТУСДАА ЯГААН ТОВЧ) */}
+            {/* ХЭВЛЭХ */}
             <button
               onClick={handlePrint}
               className="bg-pink-500 hover:bg-pink-600 text-white text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 shadow-sm transition cursor-pointer"
@@ -368,28 +359,28 @@ export default function ReportsPage() {
                   <div>
                     <h2 className="header">Бүлгийн ажиглалт ба ярилцлагын нэгдсэн тайлан 📑</h2>
                     <p className="subtitle">
-                      {selectedMonthName} — Ангийн нийт хүүхдүүдийн бодит ажиглалт, ярилцлага ба медиа баримтын нэгтгэл
+                      {selectedMonthName} — Ангийн нийт суралцагчдын ажиглалт, ярилцлага болон бодит медиа баримтын нэгтгэл
                     </p>
                   </div>
                   <div className="text-right text-xs text-gray-500">
                     <p>Нийт суралцагч: <strong>{children.length}</strong></p>
                     <p>Ажиглалтын тоо: <strong>{monthObs.length} удаа</strong></p>
                     <p>Ярилцлагын тоо: <strong>{monthInt.length} удаа</strong></p>
-                    <p>Бодит медиа: <strong>{totalClassMediaCount} нэгж</strong></p>
+                    <p>Бодит медиа баримт: <strong>{totalClassMediaCount} нэгж</strong></p>
                   </div>
                 </div>
 
-                {/* НЭГДСЭН ДҮГНЭЛТИЙН ХЭСЭГ (Үг хэллэг, найруулгын засал хийсэн) */}
+                {/* АНГИЙН ЕРӨНХИЙ ДҮГНЭЛТ */}
                 <div className="summary-box space-y-3">
                   <h3 className="text-sm font-bold text-pink-700 flex items-center gap-2">
-                    <TrendingUp size={18} /> {selectedMonthName} — Анги бүлгийн ерөнхий ажиглалт ба багшийн дүгнэлт
+                    <TrendingUp size={18} /> {selectedMonthName} — Анги бүлгийн ерөнхий ажиглалт ба багшийн нэгдсэн дүгнэлт
                   </h3>
-                  
+
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs border-y border-pink-200/60 py-3 my-2">
                     <div>
-                      <p className="font-bold text-pink-600">📊 1. Ажиглалтын тойм аналитик:</p>
+                      <p className="font-bold text-pink-600">📊 1. Ажиглалтын тойм шинжилгээ:</p>
                       <p className="text-gray-700 mt-1 leading-relaxed">
-                        Тайлант {selectedMonthName}д суралцагчдад нийт <strong>{monthObs.length} удаагийн ажиглалт</strong> хийж, тэдний өөртөө үйлчлэх бие даасан хэвшил, нарийн ба бүдүүн моторт хөдөлгөөний координаци, анги хамт олонч харилцааг бодитой баримтжуулав.
+                        Тайлант {selectedMonthName}д суралцагчдад нийт <strong>{monthObs.length} удаагийн ажиглалт</strong> хийж, тэдний өөртөө үйлчлэх бие даасан хэвшил, нарийн болон бүдүүн моторт хөдөлгөөний зохицол, анги хамт олонч харилцааг баримтжуулав.
                       </p>
                     </div>
 
@@ -411,7 +402,7 @@ export default function ReportsPage() {
                   <div className="text-xs text-gray-800 leading-relaxed space-y-1.5 pt-1">
                     <p className="font-bold text-pink-700">📌 Багшийн нэгдсэн дүгнэлт ба цаашдын чиглэл:</p>
                     <p>
-                      Тухайн сарын ажиглалтын тэмдэглэл болон медиа баримтуудад шинжилгээ хийхэд бүлгийн суралцагчдын <strong>85 хувь</strong> нь сургалтын үйл ажиллагаанд идэвхтэй оролцож, бусадтай хамтран тоглох, өөрийн санал бодлыг чөлөөтэй илэрхийлэх чадварт мэдэгдэхүйц ахиц гаргасан байна. Цаашид ганцаарчилсан тэмдэглэл багатай суралцагчдад анхаарал хандуулж, эцэг эхтэй хамтран ажиллах сургалтын төлөвлөгөөг боловсруулав.
+                      Тухайн сарын ажиглалтын тэмдэглэл болон бодит медиа баримтуудад шинжилгээ хийхэд бүлгийн суралцагчид сургалтын үйл ажиллагаанд идэвхтэй оролцож, бусадтай хамтран тоглох, өөрийн санал бодлыг чөлөөтэй илэрхийлэх чадварт мэдэгдэхүйц ахиц гаргасан байна. Цаашид ганцаарчилсан тэмдэглэл багатай суралцагчдад анхаарал хандуулж, эцэг эхтэй хамтран ажиллах сургалтын төлөвлөгөөг боловсруулав.
                     </p>
                   </div>
                 </div>
@@ -427,7 +418,7 @@ export default function ReportsPage() {
                       const fullName = `${c.name} (${c.group})`;
                       const cObs = monthObs.filter((o) => o.child === fullName);
                       const cInt = monthInt.filter((i) => i.child === fullName);
-                      
+
                       const cObsMedia = cObs.flatMap((o) => o.mediaList || []);
                       const cIntMedia = cInt.flatMap((i) => i.mediaList || []);
                       const allMedia = [...cObsMedia, ...cIntMedia];
@@ -448,7 +439,7 @@ export default function ReportsPage() {
                                 {c.group}
                               </span>
                             </div>
-                            
+
                             <div className="flex items-center gap-3 text-xs text-gray-500 font-medium">
                               <span>Ажиглалт: <strong className="text-pink-600">{cObs.length} удаа</strong></span>
                               <span>Ярилцлага: <strong className="text-blue-600">{cInt.length} удаа</strong></span>
@@ -507,7 +498,7 @@ export default function ReportsPage() {
                                       {m.type === "image" ? (
                                         <img src={m.url} alt="медиа" className="w-full h-full object-cover" />
                                       ) : (
-                                        <video src={m.url} className="w-full h-full object-cover" />
+                                        <video src={m.url} controls className="w-full h-full object-cover" />
                                       )}
                                     </div>
                                   ))}
@@ -522,6 +513,9 @@ export default function ReportsPage() {
                 </div>
               </div>
             ) : (
+              /* =====================================================================
+                 ХҮҮХЭД БҮРЭЭР (SINGLE) ХАРАХ ХЭСЭГ — ЗУРАГ, БИЧЛЭГ ХАМТ ГАРНА
+                 ===================================================================== */
               <div className="space-y-6">
                 <div className="border-b-2 border-pink-500 pb-4 flex justify-between items-end">
                   <div>
@@ -537,33 +531,95 @@ export default function ReportsPage() {
                   </div>
                 </div>
 
-                <div className="summary-box space-y-2">
+                {/* НЭГДСЭН ДҮГНЭЛТ БА МЕДИА ЦОМОГ */}
+                <div className="summary-box space-y-3">
                   <h3 className="text-sm font-bold text-pink-700">
                     📌 {selectedMonthName} — Ажиглалт ба медиа баримтад тулгуурласан дэлгэрэнгүй дүгнэлт
                   </h3>
                   <p className="text-xs text-gray-800 leading-relaxed">
-                    <strong>• Ажиглалтын шинжилгээ:</strong> {currentObs.length > 0 ? currentObs.map(o => o.note).join(" ") : "Тусгай тэмдэглэл бүртгэгдээгүй байна."}
+                    <strong>• Ажиглалтын шинжилгээ:</strong>{" "}
+                    {currentObs.length > 0 ? currentObs.map((o) => o.note).join(" ") : "Тусгай тэмдэглэл бүртгэгдээгүй байна."}
                   </p>
                   <p className="text-xs text-gray-800 leading-relaxed">
-                    <strong>• Ярилцлагын шинжилгээ:</strong> {currentInt.length > 0 ? currentInt.map(i => i.note).join(" ") : "Тусгай тэмдэглэл бүртгэгдээгүй байна."}
+                    <strong>• Ярилцлагын шинжилгээ:</strong>{" "}
+                    {currentInt.length > 0 ? currentInt.map((i) => i.note).join(" ") : "Тусгай тэмдэглэл бүртгэгдээгүй байна."}
                   </p>
                   <p className="text-xs text-gray-900 font-bold border-t border-pink-200 pt-2 mt-2">
-                    • Багшийн нэгдсэн дүгнэлт: Суралцагч {selectedChild} нь тухайн сард цуглуулсан {totalSingleMediaCount} нэгж бодит баримтаар танин мэдэхүй болон нийгэмшихүйн хөгжилд тодорхой ахиц үзүүлсэн байна.
+                    • Багшийн нэгдсэн дүгнэлт: Суралцагч {selectedChild} нь {selectedMonthName}д цуглуулсан{" "}
+                    {totalSingleMediaCount} нэгж бодит баримтаар танин мэдэхүй болон нийгэмшихүйн хөгжилд тодорхой ахиц үзүүлсэн байна.
                   </p>
+
+                  {/* ДҮГНЭЛТ ДОТОРХ НИЙТ ЗУРАГ, БИЧЛЭГИЙН ЦОМОГ */}
+                  {allSingleMedia.length > 0 && (
+                    <div className="pt-2 border-t border-pink-200/70">
+                      <p className="text-xs font-bold text-pink-700 mb-2 flex items-center gap-1.5">
+                        <ImageIcon size={14} /> Дүгнэлтийг баталгаажуулах бодит зураг, бичлэгүүд ({allSingleMedia.length} нэгж):
+                      </p>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                        {allSingleMedia.map((m: any, mIdx: number) => (
+                          <div
+                            key={mIdx}
+                            className="aspect-video rounded-xl border border-pink-200 overflow-hidden bg-black/5 shadow-sm"
+                          >
+                            {m.type === "image" ? (
+                              <img
+                                src={m.url}
+                                alt={`Баримт ${mIdx + 1}`}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <video
+                                src={m.url}
+                                controls
+                                className="w-full h-full object-cover"
+                              />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
+                {/* 1. АЖИГЛАЛТЫН ТЭМДЭГЛЭЛҮҮД + ТУС БҮРИЙН ЗУРАГ/БИЧЛЭГ */}
                 <div className="space-y-3">
                   <h3 className="text-xs font-bold text-gray-800 border-b border-gray-200 pb-1">
                     1. Ажиглалтын тэмдэглэлүүд ({currentObs.length})
                   </h3>
                   {currentObs.length > 0 ? (
                     currentObs.map((obs, idx) => (
-                      <div key={idx} className="bg-gray-50 p-3 rounded-lg border border-gray-200 space-y-1">
+                      <div key={idx} className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-2.5">
                         <div className="flex justify-between text-xs font-bold text-pink-600">
                           <span>Ажиглалт #{idx + 1}</span>
                           <span className="text-gray-400 font-normal">{obs.date}</span>
                         </div>
-                        <p className="text-xs text-gray-700">{obs.note}</p>
+                        <p className="text-xs text-gray-700 leading-relaxed">{obs.note}</p>
+
+                        {/* Тухайн ажиглалтад хавсаргасан зураг, бичлэгүүд */}
+                        {obs.mediaList && obs.mediaList.length > 0 && (
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 pt-1">
+                            {obs.mediaList.map((m: any, mIdx: number) => (
+                              <div
+                                key={mIdx}
+                                className="aspect-video rounded-lg border border-gray-300 overflow-hidden bg-black/5"
+                              >
+                                {m.type === "image" ? (
+                                  <img
+                                    src={m.url}
+                                    alt={`Ажиглалт ${idx + 1} зураг`}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <video
+                                    src={m.url}
+                                    controls
+                                    className="w-full h-full object-cover"
+                                  />
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     ))
                   ) : (
@@ -571,18 +627,54 @@ export default function ReportsPage() {
                   )}
                 </div>
 
+                {/* 2. ЯРИЛЦЛАГЫН ТЭМДЭГЛЭЛҮҮД + ТУС БҮРИЙН МЕДИА/PDF */}
                 <div className="space-y-3 pt-2">
                   <h3 className="text-xs font-bold text-gray-800 border-b border-gray-200 pb-1">
                     2. Ярилцлагын тэмдэглэлүүд ({currentInt.length})
                   </h3>
                   {currentInt.length > 0 ? (
                     currentInt.map((item, idx) => (
-                      <div key={idx} className="bg-gray-50 p-3 rounded-lg border border-gray-200 space-y-1">
+                      <div key={idx} className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-2.5">
                         <div className="flex justify-between text-xs font-bold text-pink-600">
                           <span>Ярилцлага #{idx + 1} ({item.type})</span>
                           <span className="text-gray-400 font-normal">{item.date}</span>
                         </div>
-                        <p className="text-xs text-gray-700">{item.note}</p>
+                        <p className="text-xs text-gray-700 leading-relaxed">{item.note}</p>
+
+                        {/* Тухайн ярилцлагад хавсаргасан зураг, бичлэг, PDF */}
+                        {item.mediaList && item.mediaList.length > 0 && (
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 pt-1">
+                            {item.mediaList.map((m: any, mIdx: number) => (
+                              <div
+                                key={mIdx}
+                                className="aspect-video rounded-lg border border-gray-300 overflow-hidden bg-black/5 flex items-center justify-center"
+                              >
+                                {m.type === "image" ? (
+                                  <img
+                                    src={m.url}
+                                    alt={`Ярилцлага ${idx + 1} зураг`}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : m.type === "video" ? (
+                                  <video
+                                    src={m.url}
+                                    controls
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <a
+                                    href={m.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-xs font-bold text-blue-600 underline p-2 text-center"
+                                  >
+                                    📄 {m.name || "PDF баримт харах"}
+                                  </a>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     ))
                   ) : (
