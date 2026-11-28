@@ -1,460 +1,499 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Plus, Calendar, Image as ImageIcon, Video, Trash2, X, Maximize2, Edit2, Check } from "lucide-react";
+import {
+  Printer,
+  Plus,
+  Trash2,
+  User,
+  Calendar,
+  Image as ImageIcon,
+  Eye,
+  FileText,
+  X,
+} from "lucide-react";
+import { saveStorageData, getStorageData } from "@/lib/storage";
 
 interface MediaItem {
   url: string;
   type: "image" | "video";
+  name?: string;
 }
 
-interface Observation {
-  id: number;
+interface ObservationItem {
+  id: string | number;
   child: string;
   date: string;
   note: string;
+  criteria?: string;
   mediaList?: MediaItem[];
 }
 
 export default function ObservationsPage() {
-  const [childrenList, setChildrenList] = useState<string[]>([]);
-  const [observations, setObservations] = useState<Observation[]>([]);
-  const [activeMedia, setActiveMedia] = useState<MediaItem | null>(null);
+  const [children, setChildren] = useState<any[]>([]);
+  const [observations, setObservations] = useState<ObservationItem[]>([]);
 
-  // Засварлаж байгаа ажиглалтын ID (null бол шинээр нэмэх горим)
-  const [editingId, setEditingId] = useState<number | null>(null);
+  // Хэвлэх болон шүүхэд зориулсан сонгосон хүүхэд
+  const [selectedFilterChild, setSelectedFilterChild] = useState<string>("");
 
-  const loadChildren = () => {
-    const saved = localStorage.getItem("app_children");
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        const sorted = parsed.sort((a: any, b: any) => {
-          const getFirstName = (name: string) => {
-            const parts = name.trim().split(" ");
-            return parts.length > 1 ? parts.slice(1).join(" ") : name;
-          };
-          return getFirstName(a.name).localeCompare(getFirstName(b.name), "mn");
-        });
-        const names = sorted.map((c: any) => `${c.name} (${c.group})`);
-        setChildrenList(names);
-      } catch (e) {
-        console.error(e);
-      }
-    } else {
-      setChildrenList(["А. Болд (Бэлтгэл Б)", "Д. Бат (Бэлтгэл Б)", "Б. Болор (Бэлтгэл Б)"]);
-    }
-  };
+  // Шинэ ажиглалт нэмэх талбарууд
+  const [childInput, setChildInput] = useState<string>("");
+  const [dateInput, setDateInput] = useState<string>(
+    new Date().toISOString().split("T")[0]
+  );
+  const [noteInput, setNoteInput] = useState<string>("");
+  const [mediaList, setMediaList] = useState<MediaItem[]>([]);
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    loadChildren();
-
-    const savedObs = localStorage.getItem("app_observations");
-    if (savedObs) {
+    async function loadData() {
+      // Хүүхдийн жагсаалтыг унших
+      const idbChildren = await getStorageData<any[]>("app_children", []);
+      let localChildren: any[] = [];
       try {
-        setObservations(JSON.parse(savedObs));
-      } catch (e) {
-        console.error(e);
-      }
-    }
+        const raw = localStorage.getItem("app_children");
+        if (raw) localChildren = JSON.parse(raw);
+      } catch (e) {}
 
-    window.addEventListener("storage", loadChildren);
-    return () => window.removeEventListener("storage", loadChildren);
+      const mergedChildren =
+        idbChildren.length >= localChildren.length ? idbChildren : localChildren;
+
+      mergedChildren.sort((a: any, b: any) => {
+        const getFirstName = (name: string) => {
+          const parts = name.trim().split(" ");
+          return parts.length > 1 ? parts.slice(1).join(" ") : name;
+        };
+        return getFirstName(a.name).localeCompare(getFirstName(b.name), "mn");
+      });
+      setChildren(mergedChildren);
+
+      if (mergedChildren.length > 0) {
+        const defaultChild = `${mergedChildren[0].name} (${mergedChildren[0].group})`;
+        setSelectedFilterChild(defaultChild);
+        setChildInput(defaultChild);
+      }
+
+      // Ажиглалтын санг IndexedDB болон localStorage-ээс нэгтгэн унших
+      const idbObs = await getStorageData<ObservationItem[]>("app_observations", []);
+      let localObs: ObservationItem[] = [];
+      try {
+        const raw = localStorage.getItem("app_observations");
+        if (raw) localObs = JSON.parse(raw);
+      } catch (e) {}
+
+      const obsMap = new Map<string, ObservationItem>();
+      [...localObs, ...idbObs].forEach((item, idx) => {
+        const key = item.id ? String(item.id) : `${item.child}_${item.date}_${item.note}_${idx}`;
+        obsMap.set(key, item);
+      });
+
+      const sortedObs = Array.from(obsMap.values()).sort((a, b) =>
+        (b.date || "").localeCompare(a.date || "")
+      );
+      setObservations(sortedObs);
+    }
+    loadData();
   }, []);
 
-  const [selectedFilterChild, setSelectedFilterChild] = useState<string>("Бүх хүүхэд");
-  const [selectedFormChild, setSelectedFormChild] = useState<string>("");
-  const [obsDate, setObsDate] = useState<string>(new Date().toISOString().split("T")[0]);
-  const [note, setNote] = useState("");
-  const [mediaList, setMediaList] = useState<MediaItem[]>([]);
-
-  useEffect(() => {
-    if (childrenList.length > 0 && !childrenList.includes(selectedFormChild)) {
-      setSelectedFormChild(childrenList[0]);
-    }
-  }, [childrenList]);
-
-  const compressImage = (file: File): Promise<string> => {
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement("canvas");
-          const MAX_WIDTH = 800;
-          const MAX_HEIGHT = 800;
-          let width = img.width;
-          let height = img.height;
-
-          if (width > height) {
-            if (width > MAX_WIDTH) {
-              height *= MAX_WIDTH / width;
-              width = MAX_WIDTH;
-            }
-          } else {
-            if (height > MAX_HEIGHT) {
-              width *= MAX_HEIGHT / height;
-              height = MAX_HEIGHT;
-            }
-          }
-
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext("2d");
-          ctx?.drawImage(img, 0, 0, width, height);
-          resolve(canvas.toDataURL("image/jpeg", 0.7));
-        };
-        img.src = event.target?.result as string;
-      };
-      reader.readAsDataURL(file);
-    });
-  };
-
-  const handleMultipleMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Зураг, бичлэг сонгох
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    const newMediaItems: MediaItem[] = [];
-
+    const newItems: MediaItem[] = [];
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
-      if (file.type.startsWith("image")) {
-        const compressedUrl = await compressImage(file);
-        newMediaItems.push({ url: compressedUrl, type: "image" });
-      } else {
+      const base64 = await new Promise<string>((resolve) => {
         const reader = new FileReader();
-        const videoUrl = await new Promise<string>((resolve) => {
-          reader.onloadend = () => resolve(reader.result as string);
-          reader.readAsDataURL(file);
-        });
-        newMediaItems.push({ url: videoUrl, type: "video" });
-      }
+        reader.onload = () => resolve(reader.result as string);
+        reader.readAsDataURL(file);
+      });
+      const isVideo = file.type.startsWith("video/");
+      newItems.push({
+        url: base64,
+        type: isVideo ? "video" : "image",
+        name: file.name,
+      });
     }
-
-    setMediaList((prev) => [...prev, ...newMediaItems]);
+    setMediaList((prev) => [...prev, ...newItems]);
     e.target.value = "";
   };
 
-  const removeMediaItem = (index: number) => {
-    setMediaList((prev) => prev.filter((_, i) => i !== index));
-  };
-
-  // Тэмдэглэлийг засварлах горимд шилжүүлэх
-  const startEditObs = (obs: Observation) => {
-    setEditingId(obs.id);
-    setSelectedFormChild(obs.child);
-    setObsDate(obs.date);
-    setNote(obs.note);
-    setMediaList(obs.mediaList || []);
-  };
-
-  // Засварыг цуцлах
-  const cancelEditObs = () => {
-    setEditingId(null);
-    setNote("");
-    setMediaList([]);
-    setObsDate(new Date().toISOString().split("T")[0]);
-  };
-
-  // Хадгалах (Шинээр эсвэл засаж хадгалах)
-  const handleSaveObservation = (e: React.FormEvent) => {
+  // Шинэ ажиглалт хадгалах
+  const handleAddObservation = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!note.trim()) return;
-
-    let updated: Observation[];
-
-    if (editingId !== null) {
-      // Засварласан ажиглалтыг шинэчлэх
-      updated = observations.map((obs) => {
-        if (obs.id === editingId) {
-          return {
-            ...obs,
-            child: selectedFormChild || childrenList[0],
-            date: obsDate,
-            note,
-            mediaList: mediaList.length > 0 ? mediaList : undefined,
-          };
-        }
-        return obs;
-      });
-    } else {
-      // Шинэ ажиглалт нэмэх
-      const newObs: Observation = {
-        id: Date.now(),
-        child: selectedFormChild || childrenList[0],
-        date: obsDate || new Date().toISOString().split("T")[0],
-        note,
-        mediaList: mediaList.length > 0 ? mediaList : undefined,
-      };
-      updated = [newObs, ...observations];
+    if (!childInput || !noteInput.trim()) {
+      alert("Суралцагч болон ажиглалтын тэмдэглэлийг оруулна уу.");
+      return;
     }
 
     try {
-      localStorage.setItem("app_observations", JSON.stringify(updated));
+      setIsSaving(true);
+      const newEntry: ObservationItem = {
+        id: Date.now(),
+        child: childInput,
+        date: dateInput,
+        note: noteInput.trim(),
+        mediaList,
+      };
+
+      const updated = [newEntry, ...observations];
       setObservations(updated);
-      cancelEditObs();
-    } catch (error) {
-      alert("Санамж дүүрсэн байна! Цөөн эсвэл бага хэмжээтэй зураг хавсаргана уу.");
+      await saveStorageData("app_observations", updated);
+
+      // Жижиг өгөгдөлтэй үед localStorage-ийг мөн шинэчилж хадгалах
+      try {
+        localStorage.setItem("app_observations", JSON.stringify(updated));
+      } catch (err) {
+        // Санамж хэтэрвэл IndexedDB дээр аль хэдийн хадгалагдсан тул алдаа заахгүй
+      }
+
+      setNoteInput("");
+      setMediaList([]);
+      setSelectedFilterChild(childInput);
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  const handleDeleteObs = (id: number) => {
-    if (confirm("Энэ ажиглалтыг устгахдаа итгэлтэй байна уу?")) {
-      const updated = observations.filter((item) => item.id !== id);
-      setObservations(updated);
+  // Ажиглалт устгах
+  const handleDelete = async (id: string | number) => {
+    if (!confirm("Энэ ажиглалтын тэмдэглэлийг устгах уу?")) return;
+    const updated = observations.filter((item) => item.id !== id);
+    setObservations(updated);
+    await saveStorageData("app_observations", updated);
+    try {
       localStorage.setItem("app_observations", JSON.stringify(updated));
-      if (editingId === id) cancelEditObs();
-    }
+    } catch (e) {}
   };
 
-  const filteredObservations =
-    selectedFilterChild === "Бүх хүүхэд"
-      ? observations
-      : observations.filter((obs) => obs.child === selectedFilterChild);
+  // Хүүхэд тус бүрээр хэвлэх үйлдэл
+  const handlePrintChildObservations = () => {
+    if (!selectedFilterChild) {
+      alert("Хэвлэх суралцагчаа сонгоно уу.");
+      return;
+    }
+    window.print();
+  };
+
+  // Сонгосон хүүхдийн ажиглалтын жагсаалт
+  const selectedChildObj = children.find(
+    (c) => `${c.name} (${c.group})` === selectedFilterChild
+  );
+  const baseName = selectedChildObj?.name;
+
+  const filteredObservations = observations.filter((o) => {
+    if (!selectedFilterChild) return true;
+    const cleanRecord = (o.child || "").trim();
+    if (cleanRecord === selectedFilterChild.trim()) return true;
+    if (baseName && (cleanRecord === baseName.trim() || cleanRecord.startsWith(baseName.trim() + " "))) {
+      return true;
+    }
+    return false;
+  });
+
+  const totalMediaCount = filteredObservations.reduce(
+    (sum, item) => sum + (item.mediaList?.length || 0),
+    0
+  );
 
   return (
-    <div className="space-y-6 max-w-5xl relative">
-      <div className="flex justify-between items-center flex-wrap gap-4">
+    <div className="space-y-6 max-w-5xl">
+      {/* Хэвлэх үед зөвхөн #printable-observation хэсгийг А4 дээр цэвэрхэн гаргах CSS */}
+      <style jsx global>{`
+        @media print {
+          body * {
+            visibility: hidden;
+          }
+          #printable-observation,
+          #printable-observation * {
+            visibility: visible;
+          }
+          #printable-observation {
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 100%;
+            padding: 0 !important;
+            border: none !important;
+            box-shadow: none !important;
+          }
+          .no-print {
+            display: none !important;
+          }
+        }
+      `}</style>
+
+      {/* ДЭЭД ГАРЧИГ БА ХҮҮХЭД ТУС БҮРЭЭР ХЭВЛЭХ УДИРДЛАГА */}
+      <div className="flex justify-between items-center flex-wrap gap-4 print:hidden">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-            Ажиглалтын тэмдэглэл 👁️
+            Ажиглалтын сан 👀
           </h1>
           <p className="text-xs text-gray-400 mt-1">
-            Ажиглалтын тэмдэглэлүүд болон хавсаргасан медиаг засаж шинэчлэх
+            Суралцагч бүрийн ажиглалтын тэмдэглэл, зураг, бичлэгийг бүртгэх ба хүүхэд тус бүрээр хэвлэх
           </p>
         </div>
 
-        <div className="flex items-center gap-2 bg-white p-2 rounded-xl border border-gray-100 shadow-sm">
-          <span className="text-xs font-semibold text-gray-600">Хүүхдээр шүүх:</span>
+        {/* ХҮҮХЭД СОНГОХ БА ХЭВЛЭХ ТОВЧ */}
+        <div className="flex items-center gap-2 flex-wrap bg-white p-2 rounded-2xl border border-gray-200 shadow-sm">
+          <div className="flex items-center gap-1.5 px-2">
+            <User size={15} className="text-pink-500" />
+            <span className="text-xs font-semibold text-gray-500">Хүүхэд сонгох:</span>
+          </div>
+
           <select
             value={selectedFilterChild}
-            onChange={(e) => setSelectedFilterChild(e.target.value)}
-            className="px-3 py-1.5 rounded-lg border border-gray-200 text-xs font-bold text-pink-600 focus:outline-none bg-pink-50/50"
+            onChange={(e) => {
+              setSelectedFilterChild(e.target.value);
+              setChildInput(e.target.value);
+            }}
+            className="px-3 py-2 rounded-xl border border-gray-200 text-xs font-bold text-pink-600 focus:outline-none bg-pink-50/40 cursor-pointer"
           >
-            <option value="Бүх хүүхэд">Бүх хүүхэд</option>
-            {childrenList.map((child) => (
-              <option key={child} value={child}>
-                {child}
-              </option>
-            ))}
+            {children.map((c) => {
+              const val = `${c.name} (${c.group})`;
+              return (
+                <option key={c.id} value={val}>
+                  {val}
+                </option>
+              );
+            })}
           </select>
+
+          <button
+            onClick={handlePrintChildObservations}
+            className="bg-pink-500 hover:bg-pink-600 text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+          >
+            <Printer size={15} /> Сонгосон хүүхдийн ажиглалтыг хэвлэх
+          </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
-        {/* ФОРМ (ШИНЭЭР НЭМЭХ ЭСВЭЛ ЗАСВАРЛАХ) */}
-        <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm space-y-4 md:col-span-1">
-          <div className="flex justify-between items-center">
-            <h2 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
-              {editingId ? <Edit2 className="text-pink-500" size={18} /> : <Plus className="text-pink-500" size={18} />}
-              {editingId ? "Ажиглалт засварлах" : "Шинэ ажиглалт бичих"}
-            </h2>
-            {editingId && (
-              <button
-                onClick={cancelEditObs}
-                className="text-xs text-gray-400 hover:text-gray-600 underline"
-              >
-                Цуцлах
-              </button>
-            )}
+      {/* ШИНЭ АЖИГЛАЛТ НЭМЭХ МАЯГТ (Хэвлэх үед нуугдана) */}
+      <form
+        onSubmit={handleAddObservation}
+        className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm space-y-4 print:hidden"
+      >
+        <h2 className="text-sm font-bold text-gray-800 flex items-center gap-2">
+          <Plus size={16} className="text-pink-500" /> Шинэ ажиглалт бүртгэх
+        </h2>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">
+              Суралцагч
+            </label>
+            <select
+              value={childInput}
+              onChange={(e) => {
+                setChildInput(e.target.value);
+                setSelectedFilterChild(e.target.value);
+              }}
+              className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-800 focus:outline-none focus:border-pink-400"
+            >
+              {children.map((c) => {
+                const val = `${c.name} (${c.group})`;
+                return (
+                  <option key={c.id} value={val}>
+                    {val}
+                  </option>
+                );
+              })}
+            </select>
           </div>
 
-          <form onSubmit={handleSaveObservation} className="space-y-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Хүүхэд сонгох:</label>
-              <select
-                value={selectedFormChild}
-                onChange={(e) => setSelectedFormChild(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-pink-500 bg-white font-medium text-gray-800"
-              >
-                {childrenList.map((child) => (
-                  <option key={child} value={child}>
-                    {child}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Ажиглалт хийсэн огноо:</label>
+          <div>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">
+              Ажигласан огноо
+            </label>
+            <div className="relative">
               <input
                 type="date"
-                value={obsDate}
-                onChange={(e) => setObsDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold text-gray-800 focus:outline-none focus:border-pink-500 bg-white"
-                required
+                value={dateInput}
+                onChange={(e) => setDateInput(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold text-gray-800 focus:outline-none focus:border-pink-400"
               />
             </div>
-
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Ажиглалтын тэмдэглэл:</label>
-              <textarea
-                rows={4}
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Ажигласан ахиц, үйлдлийг бичнэ үү..."
-                className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs focus:outline-none focus:border-pink-500 bg-white"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">
-                Зураг / Бичлэг хавсаргах:
-              </label>
-              <input
-                type="file"
-                multiple
-                accept="image/*,video/*"
-                onChange={handleMultipleMediaUpload}
-                className="w-full text-xs text-gray-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-pink-50 file:text-pink-600 hover:file:bg-pink-100 cursor-pointer"
-              />
-
-              {mediaList.length > 0 && (
-                <div className="mt-3 grid grid-cols-3 gap-2 border border-gray-100 p-2 rounded-xl bg-gray-50 max-h-48 overflow-y-auto">
-                  {mediaList.map((item, index) => (
-                    <div key={index} className="relative group rounded-lg overflow-hidden border border-gray-200 aspect-square bg-black/10">
-                      {item.type === "image" ? (
-                        <img src={item.url} alt={`preview-${index}`} className="w-full h-full object-cover" />
-                      ) : (
-                        <video src={item.url} className="w-full h-full object-cover" />
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => removeMediaItem(index)}
-                        className="absolute top-1 right-1 bg-red-500 text-white rounded-full p-0.5 hover:bg-red-600 transition"
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <button
-              type="submit"
-              className={`w-full text-white font-medium py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 shadow-sm transition cursor-pointer ${
-                editingId ? "bg-emerald-500 hover:bg-emerald-600" : "bg-pink-500 hover:bg-pink-600"
-              }`}
-            >
-              {editingId ? <Check size={16} /> : <Plus size={16} />}
-              {editingId ? "Засварыг хадгалах" : "Тэмдэглэл хадгалах"}
-            </button>
-          </form>
+          </div>
         </div>
 
-        {/* САНГИЙН ДҮРСЛЭЛ */}
-        <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm space-y-4 md:col-span-2">
-          <h2 className="text-sm font-bold text-gray-800 border-b border-gray-100 pb-3 flex justify-between items-center">
-            <span>Ажиглалтын сан ({filteredObservations.length})</span>
-            <span className="text-xs font-semibold text-pink-600 bg-pink-50 px-3 py-1 rounded-full">
-              {selectedFilterChild}
-            </span>
-          </h2>
+        <div>
+          <label className="block text-xs font-semibold text-gray-600 mb-1">
+            Ажиглалтын тэмдэглэл
+          </label>
+          <textarea
+            rows={3}
+            value={noteInput}
+            onChange={(e) => setNoteInput(e.target.value)}
+            placeholder="Хүүхдийн үйл ажиллагаа, яриа, бүтээл болон ахиц дэвшлийг дэлгэрэнгүй бичнэ үү..."
+            className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs text-gray-800 focus:outline-none focus:border-pink-400"
+          />
+        </div>
 
-          <div className="space-y-4">
-            {filteredObservations.length > 0 ? (
-              filteredObservations.map((obs) => (
-                <div
-                  key={obs.id}
-                  className={`p-4 rounded-2xl border transition space-y-3 ${
-                    editingId === obs.id ? "bg-pink-50/40 border-pink-300 ring-2 ring-pink-200" : "bg-gray-50/70 border-gray-100"
-                  }`}
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <label className="cursor-pointer bg-gray-50 hover:bg-gray-100 border border-dashed border-gray-300 px-3 py-2 rounded-xl text-xs font-semibold text-gray-600 flex items-center gap-2 transition">
+            <ImageIcon size={15} className="text-pink-500" />
+            Зураг / Бичлэг хавсаргах
+            <input
+              type="file"
+              accept="image/*,video/*"
+              multiple
+              onChange={handleFileChange}
+              className="hidden"
+            />
+          </label>
+
+          <button
+            type="submit"
+            disabled={isSaving}
+            className="bg-pink-500 hover:bg-pink-600 text-white text-xs font-bold px-5 py-2.5 rounded-xl flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-50"
+          >
+            <Plus size={15} /> {isSaving ? "Хадгалж байна..." : "Ажиглалт хадгалах"}
+          </button>
+        </div>
+
+        {mediaList.length > 0 && (
+          <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 pt-2">
+            {mediaList.map((m, idx) => (
+              <div
+                key={idx}
+                className="relative aspect-video rounded-lg border border-gray-200 overflow-hidden bg-black/5"
+              >
+                {m.type === "image" ? (
+                  <img src={m.url} alt="preview" className="w-full h-full object-cover" />
+                ) : (
+                  <video src={m.url} className="w-full h-full object-cover" />
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMediaList((prev) => prev.filter((_, i) => i !== idx))}
+                  className="absolute top-1 right-1 bg-black/60 text-white rounded-full p-0.5 hover:bg-red-500"
                 >
-                  <div className="flex justify-between items-center text-xs">
-                    <span className="font-bold text-pink-600 text-sm">{obs.child}</span>
-                    <div className="flex items-center gap-3">
-                      <span className="text-gray-400 flex items-center gap-1 font-medium">
-                        <Calendar size={13} /> {obs.date}
-                      </span>
-                      {/* Засварлах ба устгах товчлуурууд */}
-                      <button
-                        onClick={() => startEditObs(obs)}
-                        className="text-gray-400 hover:text-pink-600 transition p-1 hover:bg-pink-50 rounded"
-                        title="Засварлах"
-                      >
-                        <Edit2 size={14} />
-                      </button>
-                      <button
-                        onClick={() => handleDeleteObs(obs.id)}
-                        className="text-gray-400 hover:text-red-500 transition p-1 hover:bg-red-50 rounded"
-                        title="Устгах"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </form>
+
+      {/* =========================================================================
+          ХҮҮХЭД ТУС БҮРЭЭР ХЭВЛЭХ А4 ХУУДАС (#printable-observation)
+         ========================================================================= */}
+      <div
+        id="printable-observation"
+        className="bg-white p-8 rounded-2xl border border-gray-200 shadow-sm space-y-6"
+      >
+        {/* Хэвлэх хуудасны толгой мэдээлэл */}
+        <div className="border-b-2 border-pink-500 pb-4 flex justify-between items-end flex-wrap gap-2">
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-pink-600">
+              Суралцагчийн хувийн ажиглалтын тэмдэглэлийн хуудас
+            </span>
+            <h2 className="text-xl font-bold text-gray-900 mt-1">
+              {selectedFilterChild || "Суралцагч сонгогдоогүй байна"}
+            </h2>
+          </div>
+
+          <div className="text-right text-xs text-gray-500 space-y-0.5">
+            <p>
+              Нийт ажиглалт: <strong className="text-gray-800">{filteredObservations.length} удаа</strong>
+            </p>
+            <p>
+              Хавсаргасан зураг, бичлэг: <strong className="text-gray-800">{totalMediaCount} нэгж</strong>
+            </p>
+          </div>
+        </div>
+
+        {/* Тухайн хүүхдийн ажиглалтын жагсаалт */}
+        {filteredObservations.length > 0 ? (
+          <div className="space-y-4">
+            {filteredObservations.map((obs, index) => (
+              <div
+                key={obs.id || index}
+                className="p-4 rounded-xl border border-gray-200 bg-gray-50/70 space-y-3 break-inside-avoid"
+              >
+                <div className="flex justify-between items-center border-b border-gray-200/80 pb-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-6 h-6 rounded-full bg-pink-100 text-pink-700 font-bold text-xs flex items-center justify-center">
+                      {index + 1}
+                    </span>
+                    <span className="text-xs font-bold text-pink-600 flex items-center gap-1">
+                      <Eye size={14} /> Ажиглалт #{index + 1}
+                    </span>
                   </div>
 
-                  <p className="text-xs text-gray-700 leading-relaxed">{obs.note}</p>
-
-                  {obs.mediaList && obs.mediaList.length > 0 && (
-                    <div className="pt-2">
-                      <p className="text-[11px] font-semibold text-gray-500 mb-1.5 flex items-center gap-1">
-                        <ImageIcon size={14} /> Хавсаргасан медиа ({obs.mediaList.length}) - Дарж бүтэн үзэх:
-                      </p>
-                      <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-                        {obs.mediaList.map((m, idx) => (
-                          <div
-                            key={idx}
-                            onClick={() => setActiveMedia(m)}
-                            className="relative group rounded-xl overflow-hidden border border-gray-200 aspect-video bg-gray-900 cursor-pointer hover:opacity-90 transition"
-                          >
-                            {m.type === "image" ? (
-                              <img src={m.url} alt={`obs-media-${idx}`} className="w-full h-full object-cover" />
-                            ) : (
-                              <video src={m.url} className="w-full h-full object-cover pointer-events-none" />
-                            )}
-                            <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white gap-1 text-xs font-bold">
-                              <Maximize2 size={16} /> Бүтэн үзэх
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs font-medium text-gray-500 flex items-center gap-1">
+                      <Calendar size={12} /> {obs.date}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(obs.id)}
+                      title="Устгах"
+                      className="no-print text-gray-400 hover:text-red-500 transition cursor-pointer"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </div>
-              ))
-            ) : (
-              <p className="text-xs text-center text-gray-400 py-10">
-                Сонгосон хүүхдэд хамаарах ажиглалтын тэмдэглэл байхгүй байна.
-              </p>
-            )}
+
+                <p className="text-xs text-gray-800 leading-relaxed whitespace-pre-line">
+                  {obs.note}
+                </p>
+
+                {/* Хавсаргасан зураг, бичлэгүүд */}
+                {obs.mediaList && obs.mediaList.length > 0 && (
+                  <div className="pt-2 border-t border-gray-200/70">
+                    <p className="text-[11px] font-semibold text-gray-500 mb-2 flex items-center gap-1">
+                      <ImageIcon size={12} className="text-pink-500" /> Хавсаргасан баримт ({obs.mediaList.length}):
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                      {obs.mediaList.map((m, mIdx) => (
+                        <div
+                          key={mIdx}
+                          className="aspect-video rounded-lg border border-gray-300 overflow-hidden bg-white shadow-sm"
+                        >
+                          {m.type === "image" ? (
+                            <img
+                              src={m.url}
+                              alt={`Ажиглалт ${index + 1} зураг ${mIdx + 1}`}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <video
+                              src={m.url}
+                              controls
+                              className="w-full h-full object-cover"
+                            />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-center py-12 text-gray-400 space-y-2">
+            <FileText size={28} className="mx-auto text-gray-300" />
+            <p className="text-xs">
+              <strong>{selectedFilterChild}</strong> суралцагчид бүртгэгдсэн ажиглалтын тэмдэглэл одоогоор алга байна.
+            </p>
+          </div>
+        )}
+
+        {/* Хэвлэх хуудасны доод талын баталгаажуулалт */}
+        <div className="pt-8 border-t border-gray-300 flex justify-between items-center text-xs text-gray-600">
+          <div>
+            <p>АЖИГЛАЛТ ХӨТӨЛСӨН БАГШ: .................................... / /</p>
+          </div>
+          <div>
+            <p>Хэвлэсэн огноо: {new Date().toISOString().split("T")[0]}</p>
           </div>
         </div>
       </div>
-
-      {/* MODAL LIGHTBOX */}
-      {activeMedia && (
-        <div
-          className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 backdrop-blur-sm"
-          onClick={() => setActiveMedia(null)}
-        >
-          <div className="relative max-w-4xl max-h-[90vh] w-full flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
-            <button
-              onClick={() => setActiveMedia(null)}
-              className="absolute -top-10 right-0 text-white bg-white/20 hover:bg-white/40 p-2 rounded-full transition cursor-pointer"
-            >
-              <X size={20} />
-            </button>
-
-            {activeMedia.type === "image" ? (
-              <img
-                src={activeMedia.url}
-                alt="Full preview"
-                className="max-h-[85vh] max-w-full object-contain rounded-2xl shadow-2xl"
-              />
-            ) : (
-              <video
-                src={activeMedia.url}
-                controls
-                autoPlay
-                className="max-h-[85vh] max-w-full rounded-2xl shadow-2xl"
-              />
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
