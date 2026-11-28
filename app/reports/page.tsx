@@ -91,6 +91,71 @@ const MONTHS = [
   { value: "12", label: "12 дугаар сар" },
 ];
 
+interface MediaItem {
+  url: string;
+  type: "image" | "video" | "pdf";
+  name?: string;
+}
+
+// Ямар ч бүтэцтэй хадгалагдсан зураг, бичлэгийг таньж ялгах функц
+function extractMedia(record: any): MediaItem[] {
+  if (!record) return [];
+  const results: MediaItem[] = [];
+
+  const pushItem = (raw: any) => {
+    if (!raw) return;
+    if (typeof raw === "string") {
+      const lower = raw.toLowerCase();
+      let type: "image" | "video" | "pdf" = "image";
+      if (lower.startsWith("data:video") || lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".webm")) {
+        type = "video";
+      } else if (lower.startsWith("data:application/pdf") || lower.endsWith(".pdf")) {
+        type = "pdf";
+      }
+      results.push({ url: raw, type });
+    } else if (typeof raw === "object") {
+      const url = raw.url || raw.src || raw.data || raw.base64 || raw.fileUrl;
+      if (!url) return;
+      const rawType = (raw.type || raw.mimeType || "").toLowerCase();
+      let type: "image" | "video" | "pdf" = "image";
+      if (rawType.includes("video") || url.startsWith("data:video")) {
+        type = "video";
+      } else if (rawType.includes("pdf") || url.startsWith("data:application/pdf")) {
+        type = "pdf";
+      }
+      results.push({ url, type, name: raw.name || raw.fileName });
+    }
+  };
+
+  const arrayFields = [record.mediaList, record.media, record.files, record.images, record.attachments];
+  for (const arr of arrayFields) {
+    if (Array.isArray(arr)) {
+      arr.forEach(pushItem);
+    }
+  }
+
+  const singleFields = [record.image, record.photo, record.video, record.mediaUrl, record.file];
+  for (const item of singleFields) {
+    if (item && !Array.isArray(item)) {
+      pushItem(item);
+    }
+  }
+
+  return results;
+}
+
+// Хүүхдийн нэр таарч байгаа эсэхийг уян хатан шалгах
+function isSameChild(recordChild: string | undefined, targetChild: string, baseName?: string): boolean {
+  if (!recordChild) return false;
+  const cleanRecord = recordChild.trim();
+  const cleanTarget = targetChild.trim();
+  if (cleanRecord === cleanTarget) return true;
+  if (baseName && (cleanRecord === baseName.trim() || cleanRecord.startsWith(baseName.trim() + " "))) {
+    return true;
+  }
+  return false;
+}
+
 export default function ReportsPage() {
   const [children, setChildren] = useState<any[]>([]);
   const [observations, setObservations] = useState<any[]>([]);
@@ -108,24 +173,56 @@ export default function ReportsPage() {
 
   useEffect(() => {
     async function loadAllData() {
-      const loadedChildren = await getStorageData<any[]>("app_children", []);
-      loadedChildren.sort((a: any, b: any) => {
+      // IndexedDB болон localStorage хоёулангаас нь унших
+      const idbChildren = await getStorageData<any[]>("app_children", []);
+      let localChildren: any[] = [];
+      try {
+        const raw = localStorage.getItem("app_children");
+        if (raw) localChildren = JSON.parse(raw);
+      } catch (e) {}
+
+      const mergedChildren = idbChildren.length >= localChildren.length ? idbChildren : localChildren;
+      mergedChildren.sort((a: any, b: any) => {
         const getFirstName = (name: string) => {
           const parts = name.trim().split(" ");
           return parts.length > 1 ? parts.slice(1).join(" ") : name;
         };
         return getFirstName(a.name).localeCompare(getFirstName(b.name), "mn");
       });
-      setChildren(loadedChildren);
+      setChildren(mergedChildren);
 
-      const savedObs = await getStorageData<any[]>("app_observations", []);
-      setObservations(savedObs);
+      // Ажиглалтын өгөгдлийг IndexedDB + localStorage-ээс нэгтгэх
+      const idbObs = await getStorageData<any[]>("app_observations", []);
+      let localObs: any[] = [];
+      try {
+        const raw = localStorage.getItem("app_observations");
+        if (raw) localObs = JSON.parse(raw);
+      } catch (e) {}
 
-      const savedInt = await getStorageData<any[]>("app_interviews", []);
-      setInterviews(savedInt);
+      const obsMap = new Map<string, any>();
+      [...localObs, ...idbObs].forEach((item, idx) => {
+        const key = item.id ? String(item.id) : `${item.child}_${item.date}_${item.note}_${idx}`;
+        obsMap.set(key, item);
+      });
+      setObservations(Array.from(obsMap.values()));
 
-      if (loadedChildren.length > 0) {
-        setSelectedChild(`${loadedChildren[0].name} (${loadedChildren[0].group})`);
+      // Ярилцлагын өгөгдлийг IndexedDB + localStorage-ээс нэгтгэх
+      const idbInt = await getStorageData<any[]>("app_interviews", []);
+      let localInt: any[] = [];
+      try {
+        const raw = localStorage.getItem("app_interviews");
+        if (raw) localInt = JSON.parse(raw);
+      } catch (e) {}
+
+      const intMap = new Map<string, any>();
+      [...localInt, ...idbInt].forEach((item, idx) => {
+        const key = item.id ? String(item.id) : `${item.child}_${item.date}_${item.note}_${idx}`;
+        intMap.set(key, item);
+      });
+      setInterviews(Array.from(intMap.values()));
+
+      if (mergedChildren.length > 0) {
+        setSelectedChild(`${mergedChildren[0].name} (${mergedChildren[0].group})`);
       }
     }
     loadAllData();
@@ -134,16 +231,19 @@ export default function ReportsPage() {
   const monthObs = observations.filter((o) => (o.date ? o.date.split("-")[1] === selectedMonth : true));
   const monthInt = interviews.filter((i) => (i.date ? i.date.split("-")[1] === selectedMonth : true));
 
-  const currentObs = monthObs.filter((o) => o.child === selectedChild);
-  const currentInt = monthInt.filter((i) => i.child === selectedChild);
+  const selectedChildObj = children.find((c) => `${c.name} (${c.group})` === selectedChild);
+  const selectedBaseName = selectedChildObj?.name;
 
-  const currentObsMedia = currentObs.flatMap((o) => o.mediaList || []);
-  const currentIntMedia = currentInt.flatMap((i) => i.mediaList || []);
+  const currentObs = monthObs.filter((o) => isSameChild(o.child, selectedChild, selectedBaseName));
+  const currentInt = monthInt.filter((i) => isSameChild(i.child, selectedChild, selectedBaseName));
+
+  const currentObsMedia = currentObs.flatMap((o) => extractMedia(o));
+  const currentIntMedia = currentInt.flatMap((i) => extractMedia(i));
   const allSingleMedia = [...currentObsMedia, ...currentIntMedia];
   const totalSingleMediaCount = allSingleMedia.length;
 
-  const totalClassObsMedia = monthObs.reduce((acc, curr) => acc + (curr.mediaList?.length || 0), 0);
-  const totalClassIntMedia = monthInt.reduce((acc, curr) => acc + (curr.mediaList?.length || 0), 0);
+  const totalClassObsMedia = monthObs.reduce((acc, curr) => acc + extractMedia(curr).length, 0);
+  const totalClassIntMedia = monthInt.reduce((acc, curr) => acc + extractMedia(curr).length, 0);
   const totalClassMediaCount = totalClassObsMedia + totalClassIntMedia;
 
   const selectedMonthName = MONTHS.find((m) => m.value === selectedMonth)?.label || "";
@@ -416,11 +516,11 @@ export default function ReportsPage() {
                   <div className="space-y-4">
                     {children.map((c, index) => {
                       const fullName = `${c.name} (${c.group})`;
-                      const cObs = monthObs.filter((o) => o.child === fullName);
-                      const cInt = monthInt.filter((i) => i.child === fullName);
+                      const cObs = monthObs.filter((o) => isSameChild(o.child, fullName, c.name));
+                      const cInt = monthInt.filter((i) => isSameChild(i.child, fullName, c.name));
 
-                      const cObsMedia = cObs.flatMap((o) => o.mediaList || []);
-                      const cIntMedia = cInt.flatMap((i) => i.mediaList || []);
+                      const cObsMedia = cObs.flatMap((o) => extractMedia(o));
+                      const cIntMedia = cInt.flatMap((i) => extractMedia(i));
                       const allMedia = [...cObsMedia, ...cIntMedia];
 
                       const obsNotes = cObs.map((o) => o.note).join(" ");
@@ -492,13 +592,17 @@ export default function ReportsPage() {
                                 <span className="text-[11px] font-semibold text-gray-500 mb-1 flex items-center gap-1">
                                   <ImageIcon size={12} className="text-emerald-600" /> Хавсаргасан бодит медиа баримтууд ({allMedia.length}):
                                 </span>
-                                <div className="grid grid-cols-4 md:grid-cols-6 gap-2">
-                                  {allMedia.map((m: any, mIdx: number) => (
+                                <div className="grid grid-cols-3 md:grid-cols-5 gap-2">
+                                  {allMedia.map((m, mIdx) => (
                                     <div key={mIdx} className="aspect-video rounded border border-gray-300 overflow-hidden bg-black/5">
                                       {m.type === "image" ? (
                                         <img src={m.url} alt="медиа" className="w-full h-full object-cover" />
-                                      ) : (
+                                      ) : m.type === "video" ? (
                                         <video src={m.url} controls className="w-full h-full object-cover" />
+                                      ) : (
+                                        <a href={m.url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline p-2 block">
+                                          📄 PDF баримт
+                                        </a>
                                       )}
                                     </div>
                                   ))}
@@ -514,7 +618,7 @@ export default function ReportsPage() {
               </div>
             ) : (
               /* =====================================================================
-                 ХҮҮХЭД БҮРЭЭР (SINGLE) ХАРАХ ХЭСЭГ — ЗУРАГ, БИЧЛЭГ ХАМТ ГАРНА
+                 ХҮҮХЭД БҮРЭЭР (SINGLE) ХАРАХ ХЭСЭГ — ДҮГНЭЛТ ДЭЭР ЗУРАГ, БИЧЛЭГ ГАРНА
                  ===================================================================== */
               <div className="space-y-6">
                 <div className="border-b-2 border-pink-500 pb-4 flex justify-between items-end">
@@ -531,7 +635,7 @@ export default function ReportsPage() {
                   </div>
                 </div>
 
-                {/* НЭГДСЭН ДҮГНЭЛТ БА МЕДИА ЦОМОГ */}
+                {/* НЭГДСЭН ДҮГНЭЛТ БА ХҮҮХДИЙН ЗУРАГ, БИЧЛЭГ */}
                 <div className="summary-box space-y-3">
                   <h3 className="text-sm font-bold text-pink-700">
                     📌 {selectedMonthName} — Ажиглалт ба медиа баримтад тулгуурласан дэлгэрэнгүй дүгнэлт
@@ -549,36 +653,49 @@ export default function ReportsPage() {
                     {totalSingleMediaCount} нэгж бодит баримтаар танин мэдэхүй болон нийгэмшихүйн хөгжилд тодорхой ахиц үзүүлсэн байна.
                   </p>
 
-                  {/* ДҮГНЭЛТ ДОТОРХ НИЙТ ЗУРАГ, БИЧЛЭГИЙН ЦОМОГ */}
-                  {allSingleMedia.length > 0 && (
-                    <div className="pt-2 border-t border-pink-200/70">
-                      <p className="text-xs font-bold text-pink-700 mb-2 flex items-center gap-1.5">
-                        <ImageIcon size={14} /> Дүгнэлтийг баталгаажуулах бодит зураг, бичлэгүүд ({allSingleMedia.length} нэгж):
-                      </p>
+                  {/* ДҮГНЭЛТИЙН ДООРХ ХҮҮХДИЙН БОДИТ ЗУРАГ, БИЧЛЭГИЙН ЦОМОГ */}
+                  <div className="pt-3 border-t border-pink-200/70">
+                    <p className="text-xs font-bold text-pink-700 mb-2.5 flex items-center gap-1.5">
+                      <ImageIcon size={15} /> Дүгнэлтийг баталгаажуулах хүүхдийн бодит зураг, бичлэг ({allSingleMedia.length} нэгж):
+                    </p>
+                    {allSingleMedia.length > 0 ? (
                       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                        {allSingleMedia.map((m: any, mIdx: number) => (
+                        {allSingleMedia.map((m, mIdx) => (
                           <div
                             key={mIdx}
-                            className="aspect-video rounded-xl border border-pink-200 overflow-hidden bg-black/5 shadow-sm"
+                            className="aspect-video rounded-xl border border-pink-200 overflow-hidden bg-black/5 shadow-sm flex items-center justify-center"
                           >
                             {m.type === "image" ? (
                               <img
                                 src={m.url}
-                                alt={`Баримт ${mIdx + 1}`}
+                                alt={`Хүүхдийн зураг ${mIdx + 1}`}
                                 className="w-full h-full object-cover"
                               />
-                            ) : (
+                            ) : m.type === "video" ? (
                               <video
                                 src={m.url}
                                 controls
                                 className="w-full h-full object-cover"
                               />
+                            ) : (
+                              <a
+                                href={m.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-xs font-bold text-blue-600 underline p-2 text-center"
+                              >
+                                📄 {m.name || "PDF баримт харах"}
+                              </a>
                             )}
                           </div>
                         ))}
                       </div>
-                    </div>
-                  )}
+                    ) : (
+                      <p className="text-xs text-gray-500 italic">
+                        Энэ сарын ажиглалт, ярилцлагад зураг эсвэл бичлэг хавсаргаагүй байна.
+                      </p>
+                    )}
+                  </div>
                 </div>
 
                 {/* 1. АЖИГЛАЛТЫН ТЭМДЭГЛЭЛҮҮД + ТУС БҮРИЙН ЗУРАГ/БИЧЛЭГ */}
@@ -587,41 +704,43 @@ export default function ReportsPage() {
                     1. Ажиглалтын тэмдэглэлүүд ({currentObs.length})
                   </h3>
                   {currentObs.length > 0 ? (
-                    currentObs.map((obs, idx) => (
-                      <div key={idx} className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-2.5">
-                        <div className="flex justify-between text-xs font-bold text-pink-600">
-                          <span>Ажиглалт #{idx + 1}</span>
-                          <span className="text-gray-400 font-normal">{obs.date}</span>
-                        </div>
-                        <p className="text-xs text-gray-700 leading-relaxed">{obs.note}</p>
-
-                        {/* Тухайн ажиглалтад хавсаргасан зураг, бичлэгүүд */}
-                        {obs.mediaList && obs.mediaList.length > 0 && (
-                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 pt-1">
-                            {obs.mediaList.map((m: any, mIdx: number) => (
-                              <div
-                                key={mIdx}
-                                className="aspect-video rounded-lg border border-gray-300 overflow-hidden bg-black/5"
-                              >
-                                {m.type === "image" ? (
-                                  <img
-                                    src={m.url}
-                                    alt={`Ажиглалт ${idx + 1} зураг`}
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <video
-                                    src={m.url}
-                                    controls
-                                    className="w-full h-full object-cover"
-                                  />
-                                )}
-                              </div>
-                            ))}
+                    currentObs.map((obs, idx) => {
+                      const obsMedia = extractMedia(obs);
+                      return (
+                        <div key={idx} className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-2.5">
+                          <div className="flex justify-between text-xs font-bold text-pink-600">
+                            <span>Ажиглалт #{idx + 1}</span>
+                            <span className="text-gray-400 font-normal">{obs.date}</span>
                           </div>
-                        )}
-                      </div>
-                    ))
+                          <p className="text-xs text-gray-700 leading-relaxed">{obs.note}</p>
+
+                          {obsMedia.length > 0 && (
+                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 pt-1">
+                              {obsMedia.map((m, mIdx) => (
+                                <div
+                                  key={mIdx}
+                                  className="aspect-video rounded-lg border border-gray-300 overflow-hidden bg-black/5"
+                                >
+                                  {m.type === "image" ? (
+                                    <img
+                                      src={m.url}
+                                      alt={`Ажиглалт ${idx + 1} зураг`}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <video
+                                      src={m.url}
+                                      controls
+                                      className="w-full h-full object-cover"
+                                    />
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
                   ) : (
                     <p className="text-xs text-gray-400">Тэмдэглэл байхгүй.</p>
                   )}
@@ -633,50 +752,52 @@ export default function ReportsPage() {
                     2. Ярилцлагын тэмдэглэлүүд ({currentInt.length})
                   </h3>
                   {currentInt.length > 0 ? (
-                    currentInt.map((item, idx) => (
-                      <div key={idx} className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-2.5">
-                        <div className="flex justify-between text-xs font-bold text-pink-600">
-                          <span>Ярилцлага #{idx + 1} ({item.type})</span>
-                          <span className="text-gray-400 font-normal">{item.date}</span>
-                        </div>
-                        <p className="text-xs text-gray-700 leading-relaxed">{item.note}</p>
-
-                        {/* Тухайн ярилцлагад хавсаргасан зураг, бичлэг, PDF */}
-                        {item.mediaList && item.mediaList.length > 0 && (
-                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 pt-1">
-                            {item.mediaList.map((m: any, mIdx: number) => (
-                              <div
-                                key={mIdx}
-                                className="aspect-video rounded-lg border border-gray-300 overflow-hidden bg-black/5 flex items-center justify-center"
-                              >
-                                {m.type === "image" ? (
-                                  <img
-                                    src={m.url}
-                                    alt={`Ярилцлага ${idx + 1} зураг`}
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : m.type === "video" ? (
-                                  <video
-                                    src={m.url}
-                                    controls
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <a
-                                    href={m.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-xs font-bold text-blue-600 underline p-2 text-center"
-                                  >
-                                    📄 {m.name || "PDF баримт харах"}
-                                  </a>
-                                )}
-                              </div>
-                            ))}
+                    currentInt.map((item, idx) => {
+                      const intMedia = extractMedia(item);
+                      return (
+                        <div key={idx} className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-2.5">
+                          <div className="flex justify-between text-xs font-bold text-pink-600">
+                            <span>Ярилцлага #{idx + 1} ({item.type})</span>
+                            <span className="text-gray-400 font-normal">{item.date}</span>
                           </div>
-                        )}
-                      </div>
-                    ))
+                          <p className="text-xs text-gray-700 leading-relaxed">{item.note}</p>
+
+                          {intMedia.length > 0 && (
+                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 pt-1">
+                              {intMedia.map((m, mIdx) => (
+                                <div
+                                  key={mIdx}
+                                  className="aspect-video rounded-lg border border-gray-300 overflow-hidden bg-black/5 flex items-center justify-center"
+                                >
+                                  {m.type === "image" ? (
+                                    <img
+                                      src={m.url}
+                                      alt={`Ярилцлага ${idx + 1} зураг`}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : m.type === "video" ? (
+                                    <video
+                                      src={m.url}
+                                      controls
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <a
+                                      href={m.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-xs font-bold text-blue-600 underline p-2 text-center"
+                                    >
+                                      📄 {m.name || "PDF баримт харах"}
+                                    </a>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
                   ) : (
                     <p className="text-xs text-gray-400">Тэмдэглэл байхгүй.</p>
                   )}
@@ -771,7 +892,9 @@ export default function ReportsPage() {
                     <tbody className="divide-y divide-gray-200 text-xs text-gray-700">
                       {children.map((c, index) => {
                         const fullName = `${c.name} (${c.group})`;
-                        const hasLogs = monthObs.some((o) => o.child === fullName) || monthInt.some((i) => i.child === fullName);
+                        const hasLogs =
+                          monthObs.some((o) => isSameChild(o.child, fullName, c.name)) ||
+                          monthInt.some((i) => isSameChild(i.child, fullName, c.name));
                         return (
                           <tr key={c.id}>
                             <td className="py-2 px-3 border-r border-gray-200">{index + 1}</td>
