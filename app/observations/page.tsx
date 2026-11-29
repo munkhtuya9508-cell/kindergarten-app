@@ -12,7 +12,12 @@ import {
   FileText,
   X,
 } from "lucide-react";
-import { saveStorageData, getStorageData } from "@/lib/storage";
+import {
+  saveStorageData,
+  getStorageData,
+  saveMediaBlob,
+  resolveMediaUrl,
+} from "@/lib/storage";
 
 interface MediaItem {
   url: string;
@@ -25,18 +30,51 @@ interface ObservationItem {
   child: string;
   date: string;
   note: string;
-  criteria?: string;
   mediaList?: MediaItem[];
+}
+
+// IndexedDB болон энгийн URL-ийг дэлгэц дээр харуулах туслах компонент
+function MediaViewer({
+  item,
+  alt,
+  className,
+}: {
+  item: MediaItem;
+  alt: string;
+  className?: string;
+}) {
+  const [src, setSrc] = useState<string>("");
+
+  useEffect(() => {
+    let active = true;
+    resolveMediaUrl(item.url).then((resolved) => {
+      if (active) setSrc(resolved);
+    });
+    return () => {
+      active = false;
+    };
+  }, [item.url]);
+
+  if (!src) {
+    return (
+      <div className="w-full h-full flex items-center justify-center text-[10px] text-gray-400">
+        Ачаалж байна...
+      </div>
+    );
+  }
+
+  return item.type === "image" ? (
+    <img src={src} alt={alt} className={className} />
+  ) : (
+    <video src={src} controls className={className} />
+  );
 }
 
 export default function ObservationsPage() {
   const [children, setChildren] = useState<any[]>([]);
   const [observations, setObservations] = useState<ObservationItem[]>([]);
 
-  // Хэвлэх болон шүүхэд зориулсан сонгосон хүүхэд
   const [selectedFilterChild, setSelectedFilterChild] = useState<string>("");
-
-  // Шинэ ажиглалт нэмэх талбарууд
   const [childInput, setChildInput] = useState<string>("");
   const [dateInput, setDateInput] = useState<string>(
     new Date().toISOString().split("T")[0]
@@ -47,7 +85,6 @@ export default function ObservationsPage() {
 
   useEffect(() => {
     async function loadData() {
-      // Хүүхдийн жагсаалтыг унших
       const idbChildren = await getStorageData<any[]>("app_children", []);
       let localChildren: any[] = [];
       try {
@@ -73,21 +110,8 @@ export default function ObservationsPage() {
         setChildInput(defaultChild);
       }
 
-      // Ажиглалтын санг IndexedDB болон localStorage-ээс нэгтгэн унших
-      const idbObs = await getStorageData<ObservationItem[]>("app_observations", []);
-      let localObs: ObservationItem[] = [];
-      try {
-        const raw = localStorage.getItem("app_observations");
-        if (raw) localObs = JSON.parse(raw);
-      } catch (e) {}
-
-      const obsMap = new Map<string, ObservationItem>();
-      [...localObs, ...idbObs].forEach((item, idx) => {
-        const key = item.id ? String(item.id) : `${item.child}_${item.date}_${item.note}_${idx}`;
-        obsMap.set(key, item);
-      });
-
-      const sortedObs = Array.from(obsMap.values()).sort((a, b) =>
+      const savedObs = await getStorageData<ObservationItem[]>("app_observations", []);
+      const sortedObs = [...savedObs].sort((a, b) =>
         (b.date || "").localeCompare(a.date || "")
       );
       setObservations(sortedObs);
@@ -95,7 +119,7 @@ export default function ObservationsPage() {
     loadData();
   }, []);
 
-  // Зураг, бичлэг сонгох
+  // Зураг, бичлэгийг шууд IndexedDB Blob сан руу хадгалах (багтаамжийн хязгааргүй)
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
@@ -103,14 +127,10 @@ export default function ObservationsPage() {
     const newItems: MediaItem[] = [];
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
-      const base64 = await new Promise<string>((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as string);
-        reader.readAsDataURL(file);
-      });
       const isVideo = file.type.startsWith("video/");
+      const idbUrl = await saveMediaBlob(file);
       newItems.push({
-        url: base64,
+        url: idbUrl,
         type: isVideo ? "video" : "image",
         name: file.name,
       });
@@ -141,16 +161,12 @@ export default function ObservationsPage() {
       setObservations(updated);
       await saveStorageData("app_observations", updated);
 
-      // Жижиг өгөгдөлтэй үед localStorage-ийг мөн шинэчилж хадгалах
-      try {
-        localStorage.setItem("app_observations", JSON.stringify(updated));
-      } catch (err) {
-        // Санамж хэтэрвэл IndexedDB дээр аль хэдийн хадгалагдсан тул алдаа заахгүй
-      }
-
       setNoteInput("");
       setMediaList([]);
       setSelectedFilterChild(childInput);
+    } catch (err) {
+      console.error("Хадгалахад алдаа гарлаа:", err);
+      alert("Хадгалах үед алдаа гарлаа. Та дахин оролдоно уу.");
     } finally {
       setIsSaving(false);
     }
@@ -162,12 +178,9 @@ export default function ObservationsPage() {
     const updated = observations.filter((item) => item.id !== id);
     setObservations(updated);
     await saveStorageData("app_observations", updated);
-    try {
-      localStorage.setItem("app_observations", JSON.stringify(updated));
-    } catch (e) {}
   };
 
-  // Хүүхэд тус бүрээр хэвлэх үйлдэл
+  // Хүүхэд тус бүрээр хэвлэх
   const handlePrintChildObservations = () => {
     if (!selectedFilterChild) {
       alert("Хэвлэх суралцагчаа сонгоно уу.");
@@ -176,7 +189,6 @@ export default function ObservationsPage() {
     window.print();
   };
 
-  // Сонгосон хүүхдийн ажиглалтын жагсаалт
   const selectedChildObj = children.find(
     (c) => `${c.name} (${c.group})` === selectedFilterChild
   );
@@ -199,7 +211,6 @@ export default function ObservationsPage() {
 
   return (
     <div className="space-y-6 max-w-5xl">
-      {/* Хэвлэх үед зөвхөн #printable-observation хэсгийг А4 дээр цэвэрхэн гаргах CSS */}
       <style jsx global>{`
         @media print {
           body * {
@@ -231,11 +242,10 @@ export default function ObservationsPage() {
             Ажиглалтын сан 👀
           </h1>
           <p className="text-xs text-gray-400 mt-1">
-            Суралцагч бүрийн ажиглалтын тэмдэглэл, зураг, бичлэгийг бүртгэх ба хүүхэд тус бүрээр хэвлэх
+            Зураг, бичлэгийг багтаамжийн хязгааргүй хадгалах ба хүүхэд тус бүрээр хэвлэх
           </p>
         </div>
 
-        {/* ХҮҮХЭД СОНГОХ БА ХЭВЛЭХ ТОВЧ */}
         <div className="flex items-center gap-2 flex-wrap bg-white p-2 rounded-2xl border border-gray-200 shadow-sm">
           <div className="flex items-center gap-1.5 px-2">
             <User size={15} className="text-pink-500" />
@@ -269,7 +279,7 @@ export default function ObservationsPage() {
         </div>
       </div>
 
-      {/* ШИНЭ АЖИГЛАЛТ НЭМЭХ МАЯГТ (Хэвлэх үед нуугдана) */}
+      {/* ШИНЭ АЖИГЛАЛТ БҮРТГЭХ МАЯГТ */}
       <form
         onSubmit={handleAddObservation}
         className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm space-y-4 print:hidden"
@@ -306,14 +316,12 @@ export default function ObservationsPage() {
             <label className="block text-xs font-semibold text-gray-600 mb-1">
               Ажигласан огноо
             </label>
-            <div className="relative">
-              <input
-                type="date"
-                value={dateInput}
-                onChange={(e) => setDateInput(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold text-gray-800 focus:outline-none focus:border-pink-400"
-              />
-            </div>
+            <input
+              type="date"
+              value={dateInput}
+              onChange={(e) => setDateInput(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold text-gray-800 focus:outline-none focus:border-pink-400"
+            />
           </div>
         </div>
 
@@ -333,7 +341,7 @@ export default function ObservationsPage() {
         <div className="flex items-center justify-between flex-wrap gap-3">
           <label className="cursor-pointer bg-gray-50 hover:bg-gray-100 border border-dashed border-gray-300 px-3 py-2 rounded-xl text-xs font-semibold text-gray-600 flex items-center gap-2 transition">
             <ImageIcon size={15} className="text-pink-500" />
-            Зураг / Бичлэг хавсаргах
+            Зураг / Бичлэг хавсаргах (Хязгааргүй)
             <input
               type="file"
               accept="image/*,video/*"
@@ -346,9 +354,9 @@ export default function ObservationsPage() {
           <button
             type="submit"
             disabled={isSaving}
-            className="bg-pink-500 hover:bg-pink-600 text-white text-xs font-bold px-5 py-2.5 rounded-xl flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-50"
+            className="bg-pink-600 hover:bg-pink-700 text-white text-xs font-bold px-5 py-2.5 rounded-xl flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-50"
           >
-            <Plus size={15} /> {isSaving ? "Хадгалж байна..." : "Ажиглалт хадгалах"}
+            <Plus size={15} /> {isSaving ? "Хадгалж байна..." : "Тэмдэглэл хадгалах"}
           </button>
         </div>
 
@@ -359,15 +367,11 @@ export default function ObservationsPage() {
                 key={idx}
                 className="relative aspect-video rounded-lg border border-gray-200 overflow-hidden bg-black/5"
               >
-                {m.type === "image" ? (
-                  <img src={m.url} alt="preview" className="w-full h-full object-cover" />
-                ) : (
-                  <video src={m.url} className="w-full h-full object-cover" />
-                )}
+                <MediaViewer item={m} alt="preview" className="w-full h-full object-cover" />
                 <button
                   type="button"
                   onClick={() => setMediaList((prev) => prev.filter((_, i) => i !== idx))}
-                  className="absolute top-1 right-1 bg-black/60 text-white rounded-full p-0.5 hover:bg-red-500"
+                  className="absolute top-1 right-1 bg-black/60 text-white rounded-full p-0.5 hover:bg-red-500 cursor-pointer"
                 >
                   <X size={12} />
                 </button>
@@ -377,14 +381,11 @@ export default function ObservationsPage() {
         )}
       </form>
 
-      {/* =========================================================================
-          ХҮҮХЭД ТУС БҮРЭЭР ХЭВЛЭХ А4 ХУУДАС (#printable-observation)
-         ========================================================================= */}
+      {/* ХҮҮХЭД ТУС БҮРЭЭР ХЭВЛЭХ А4 ХУУДАС */}
       <div
         id="printable-observation"
         className="bg-white p-8 rounded-2xl border border-gray-200 shadow-sm space-y-6"
       >
-        {/* Хэвлэх хуудасны толгой мэдээлэл */}
         <div className="border-b-2 border-pink-500 pb-4 flex justify-between items-end flex-wrap gap-2">
           <div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-pink-600">
@@ -405,7 +406,6 @@ export default function ObservationsPage() {
           </div>
         </div>
 
-        {/* Тухайн хүүхдийн ажиглалтын жагсаалт */}
         {filteredObservations.length > 0 ? (
           <div className="space-y-4">
             {filteredObservations.map((obs, index) => (
@@ -442,7 +442,6 @@ export default function ObservationsPage() {
                   {obs.note}
                 </p>
 
-                {/* Хавсаргасан зураг, бичлэгүүд */}
                 {obs.mediaList && obs.mediaList.length > 0 && (
                   <div className="pt-2 border-t border-gray-200/70">
                     <p className="text-[11px] font-semibold text-gray-500 mb-2 flex items-center gap-1">
@@ -454,19 +453,11 @@ export default function ObservationsPage() {
                           key={mIdx}
                           className="aspect-video rounded-lg border border-gray-300 overflow-hidden bg-white shadow-sm"
                         >
-                          {m.type === "image" ? (
-                            <img
-                              src={m.url}
-                              alt={`Ажиглалт ${index + 1} зураг ${mIdx + 1}`}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <video
-                              src={m.url}
-                              controls
-                              className="w-full h-full object-cover"
-                            />
-                          )}
+                          <MediaViewer
+                            item={m}
+                            alt={`Ажиглалт ${index + 1} зураг ${mIdx + 1}`}
+                            className="w-full h-full object-cover"
+                          />
                         </div>
                       ))}
                     </div>
@@ -484,7 +475,6 @@ export default function ObservationsPage() {
           </div>
         )}
 
-        {/* Хэвлэх хуудасны доод талын баталгаажуулалт */}
         <div className="pt-8 border-t border-gray-300 flex justify-between items-center text-xs text-gray-600">
           <div>
             <p>АЖИГЛАЛТ ХӨТӨЛСӨН БАГШ: .................................... / /</p>
