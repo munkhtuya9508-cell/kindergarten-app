@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Printer,
   Plus,
@@ -11,12 +11,17 @@ import {
   Eye,
   FileText,
   X,
+  Download,
+  Upload,
+  ShieldCheck,
 } from "lucide-react";
 import {
   saveStorageData,
   getStorageData,
   saveMediaBlob,
   resolveMediaUrl,
+  exportFullBackup,
+  importFullBackup,
 } from "@/lib/storage";
 
 interface MediaItem {
@@ -33,7 +38,6 @@ interface ObservationItem {
   mediaList?: MediaItem[];
 }
 
-// IndexedDB болон энгийн URL-ийг дэлгэц дээр харуулах туслах компонент
 function MediaViewer({
   item,
   alt,
@@ -83,43 +87,94 @@ export default function ObservationsPage() {
   const [mediaList, setMediaList] = useState<MediaItem[]>([]);
   const [isSaving, setIsSaving] = useState(false);
 
-  useEffect(() => {
-    async function loadData() {
-      const idbChildren = await getStorageData<any[]>("app_children", []);
-      let localChildren: any[] = [];
-      try {
-        const raw = localStorage.getItem("app_children");
-        if (raw) localChildren = JSON.parse(raw);
-      } catch (e) {}
+  // Нөөцлөх болон сэргээх төлөв
+  const [isBackingUp, setIsBackingUp] = useState(false);
+  const [isRestoring, setIsRestoring] = useState(false);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
-      const mergedChildren =
-        idbChildren.length >= localChildren.length ? idbChildren : localChildren;
+  async function loadAllData() {
+    const idbChildren = await getStorageData<any[]>("app_children", []);
+    let localChildren: any[] = [];
+    try {
+      const raw = localStorage.getItem("app_children");
+      if (raw) localChildren = JSON.parse(raw);
+    } catch (e) {}
 
-      mergedChildren.sort((a: any, b: any) => {
-        const getFirstName = (name: string) => {
-          const parts = name.trim().split(" ");
-          return parts.length > 1 ? parts.slice(1).join(" ") : name;
-        };
-        return getFirstName(a.name).localeCompare(getFirstName(b.name), "mn");
-      });
-      setChildren(mergedChildren);
+    const mergedChildren =
+      idbChildren.length >= localChildren.length ? idbChildren : localChildren;
 
-      if (mergedChildren.length > 0) {
-        const defaultChild = `${mergedChildren[0].name} (${mergedChildren[0].group})`;
-        setSelectedFilterChild(defaultChild);
-        setChildInput(defaultChild);
-      }
+    mergedChildren.sort((a: any, b: any) => {
+      const getFirstName = (name: string) => {
+        const parts = name.trim().split(" ");
+        return parts.length > 1 ? parts.slice(1).join(" ") : name;
+      };
+      return getFirstName(a.name).localeCompare(getFirstName(b.name), "mn");
+    });
+    setChildren(mergedChildren);
 
-      const savedObs = await getStorageData<ObservationItem[]>("app_observations", []);
-      const sortedObs = [...savedObs].sort((a, b) =>
-        (b.date || "").localeCompare(a.date || "")
-      );
-      setObservations(sortedObs);
+    if (mergedChildren.length > 0 && !selectedFilterChild) {
+      const defaultChild = `${mergedChildren[0].name} (${mergedChildren[0].group})`;
+      setSelectedFilterChild(defaultChild);
+      setChildInput(defaultChild);
     }
-    loadData();
+
+    const savedObs = await getStorageData<ObservationItem[]>("app_observations", []);
+    const sortedObs = [...savedObs].sort((a, b) =>
+      (b.date || "").localeCompare(a.date || "")
+    );
+    setObservations(sortedObs);
+  }
+
+  useEffect(() => {
+    loadAllData();
   }, []);
 
-  // Зураг, бичлэгийг шууд IndexedDB Blob сан руу хадгалах (багтаамжийн хязгааргүй)
+  // 1. БҮХ ӨГӨГДЛИЙГ ФАЙЛ БОЛГОЖ ХАДГАЛАХ (BACKUP)
+  const handleBackupDownload = async () => {
+    try {
+      setIsBackingUp(true);
+      const jsonString = await exportFullBackup();
+      const blob = new Blob([jsonString], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+
+      const today = new Date().toISOString().split("T")[0];
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Ажиглалт_Нөөц_Файл_${today}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error("Нөөц файл үүсгэхэд алдаа гарлаа:", err);
+      alert("Нөөц файл татахад алдаа гарлаа.");
+    } finally {
+      setIsBackingUp(false);
+    }
+  };
+
+  // 2. ФАЙЛААС СЭРГЭЭХ (RESTORE)
+  const handleRestoreFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      setIsRestoring(true);
+      const text = await file.text();
+      const result = await importFullBackup(text);
+      await loadAllData();
+      alert(
+        `Сэргээлт амжилттай дууслаа!\n• Ажиглалт: ${result.obsCount}\n• Ярилцлага: ${result.intCount}\n• Суралцагч: ${result.childCount}`
+      );
+    } catch (err) {
+      console.error("Сэргээхэд алдаа гарлаа:", err);
+      alert("Нөөц файлыг уншихад алдаа гарлаа. Зөв .json нөөц файл сонгосон эсэхээ шалгана уу.");
+    } finally {
+      setIsRestoring(false);
+      e.target.value = "";
+    }
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
@@ -139,7 +194,6 @@ export default function ObservationsPage() {
     e.target.value = "";
   };
 
-  // Шинэ ажиглалт хадгалах
   const handleAddObservation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!childInput || !noteInput.trim()) {
@@ -172,7 +226,6 @@ export default function ObservationsPage() {
     }
   };
 
-  // Ажиглалт устгах
   const handleDelete = async (id: string | number) => {
     if (!confirm("Энэ ажиглалтын тэмдэглэлийг устгах уу?")) return;
     const updated = observations.filter((item) => item.id !== id);
@@ -180,7 +233,6 @@ export default function ObservationsPage() {
     await saveStorageData("app_observations", updated);
   };
 
-  // Хүүхэд тус бүрээр хэвлэх
   const handlePrintChildObservations = () => {
     if (!selectedFilterChild) {
       alert("Хэвлэх суралцагчаа сонгоно уу.");
@@ -235,47 +287,90 @@ export default function ObservationsPage() {
         }
       `}</style>
 
-      {/* ДЭЭД ГАРЧИГ БА ХҮҮХЭД ТУС БҮРЭЭР ХЭВЛЭХ УДИРДЛАГА */}
-      <div className="flex justify-between items-center flex-wrap gap-4 print:hidden">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-            Ажиглалтын сан 👀
-          </h1>
-          <p className="text-xs text-gray-400 mt-1">
-            Зураг, бичлэгийг багтаамжийн хязгааргүй хадгалах ба хүүхэд тус бүрээр хэвлэх
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap bg-white p-2 rounded-2xl border border-gray-200 shadow-sm">
-          <div className="flex items-center gap-1.5 px-2">
-            <User size={15} className="text-pink-500" />
-            <span className="text-xs font-semibold text-gray-500">Хүүхэд сонгох:</span>
+      {/* ДЭЭД ГАРЧИГ БА НӨӨЦЛӨХ / СЭРГЭЭХ ТОВЧНУУД */}
+      <div className="space-y-3 print:hidden">
+        <div className="flex justify-between items-center flex-wrap gap-4">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
+              Ажиглалтын сан 👀
+            </h1>
+            <p className="text-xs text-gray-400 mt-1">
+              Зураг, бичлэгийг багтаамжийн хязгааргүй хадгалах, нөөцлөх ба хүүхэд тус бүрээр хэвлэх
+            </p>
           </div>
 
-          <select
-            value={selectedFilterChild}
-            onChange={(e) => {
-              setSelectedFilterChild(e.target.value);
-              setChildInput(e.target.value);
-            }}
-            className="px-3 py-2 rounded-xl border border-gray-200 text-xs font-bold text-pink-600 focus:outline-none bg-pink-50/40 cursor-pointer"
-          >
-            {children.map((c) => {
-              const val = `${c.name} (${c.group})`;
-              return (
-                <option key={c.id} value={val}>
-                  {val}
-                </option>
-              );
-            })}
-          </select>
+          {/* BACKUP БА RESTORE ТОВЧНУУД */}
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={handleBackupDownload}
+              disabled={isBackingUp}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-50"
+            >
+              <Download size={15} />
+              {isBackingUp ? "Бэлтгэж байна..." : "Бүх өгөгдлийг файл болгож хадгалах (Backup)"}
+            </button>
 
-          <button
-            onClick={handlePrintChildObservations}
-            className="bg-pink-500 hover:bg-pink-600 text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-sm transition cursor-pointer"
-          >
-            <Printer size={15} /> Сонгосон хүүхдийн ажиглалтыг хэвлэх
-          </button>
+            <button
+              type="button"
+              onClick={() => restoreInputRef.current?.click()}
+              disabled={isRestoring}
+              className="bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-50"
+            >
+              <Upload size={15} />
+              {isRestoring ? "Сэргээж байна..." : "Файлаас сэргээх (Restore)"}
+            </button>
+
+            <input
+              ref={restoreInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleRestoreFileChange}
+              className="hidden"
+            />
+          </div>
+        </div>
+
+        {/* ХҮҮХЭД СОНГОХ БА ХЭВЛЭХ ХЭСЭГ */}
+        <div className="flex items-center justify-between flex-wrap gap-3 bg-white p-3 rounded-2xl border border-gray-200 shadow-sm">
+          <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200/70">
+            <ShieldCheck size={15} />
+            <span>
+              Өгөгдлөө алдахаас сэргийлж долоо хоног бүр <strong>Backup</strong> файл татаж хадгална уу.
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 px-1">
+              <User size={15} className="text-pink-500" />
+              <span className="text-xs font-semibold text-gray-500">Хүүхэд:</span>
+            </div>
+
+            <select
+              value={selectedFilterChild}
+              onChange={(e) => {
+                setSelectedFilterChild(e.target.value);
+                setChildInput(e.target.value);
+              }}
+              className="px-3 py-2 rounded-xl border border-gray-200 text-xs font-bold text-pink-600 focus:outline-none bg-pink-50/40 cursor-pointer"
+            >
+              {children.map((c) => {
+                const val = `${c.name} (${c.group})`;
+                return (
+                  <option key={c.id} value={val}>
+                    {val}
+                  </option>
+                );
+              })}
+            </select>
+
+            <button
+              onClick={handlePrintChildObservations}
+              className="bg-pink-500 hover:bg-pink-600 text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+            >
+              <Printer size={15} /> Сонгосон хүүхдийн ажиглалтыг хэвлэх
+            </button>
+          </div>
         </div>
       </div>
 
