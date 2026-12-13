@@ -21,6 +21,7 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
+// 1. Тэмдэглэл, жагсаалтыг IndexedDB рүү их багтаамжтай хадгалах
 export async function saveStorageData(key: string, value: any): Promise<void> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
@@ -32,6 +33,7 @@ export async function saveStorageData(key: string, value: any): Promise<void> {
   });
 }
 
+// 2. IndexedDB-ээс унших (хуучин localStorage дээр өгөгдөл байвал автоматаар татаж нэгтгэнэ)
 export async function getStorageData<T>(key: string, defaultValue: T): Promise<T> {
   try {
     const db = await openDB();
@@ -60,9 +62,11 @@ export async function getStorageData<T>(key: string, defaultValue: T): Promise<T
   return defaultValue;
 }
 
+// 3. Зураг, бичлэг, PDF-ийг бодит Blob хэлбэрээр хязгааргүй хадгалах
 export async function saveMediaBlob(file: File | Blob): Promise<string> {
   let fileToSave: File | Blob = file;
 
+  // Зургийн чанарыг алдагдуулахгүйгээр хэмжээг оновчтой болгох
   if (file.type.startsWith("image/")) {
     try {
       fileToSave = await new Promise<Blob>((resolve) => {
@@ -71,7 +75,7 @@ export async function saveMediaBlob(file: File | Blob): Promise<string> {
           const img = new Image();
           img.onload = () => {
             const canvas = document.createElement("canvas");
-            const maxDim = 1280;
+            const maxDim = 1400;
             let w = img.width;
             let h = img.height;
             if (w > maxDim || h > maxDim) {
@@ -90,7 +94,7 @@ export async function saveMediaBlob(file: File | Blob): Promise<string> {
             canvas.toBlob(
               (blob) => resolve(blob || file),
               "image/jpeg",
-              0.8
+              0.82
             );
           };
           img.onerror = () => resolve(file);
@@ -115,6 +119,7 @@ export async function saveMediaBlob(file: File | Blob): Promise<string> {
   });
 }
 
+// 4. Хадгалсан Blob файлыг дэлгэц дээр харуулах URL болгох
 export async function resolveMediaUrl(url: string): Promise<string> {
   if (!url || !url.startsWith("idb://")) return url;
   const mediaId = url.replace("idb://", "");
@@ -134,10 +139,7 @@ export async function resolveMediaUrl(url: string): Promise<string> {
   return "";
 }
 
-// =========================================================================
-// БҮХ ӨГӨГДЛИЙГ ЗУРАГ, БИЧЛЭГТЭЙ НЬ ХАМТ НӨӨЦЛӨХ (BACKUP) БА СЭРГЭЭХ (RESTORE)
-// =========================================================================
-
+// 5. Нөөцлөх (Backup) ба Сэргээх (Restore)
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -152,15 +154,12 @@ async function base64ToBlob(base64: string): Promise<Blob> {
   return await res.blob();
 }
 
-// 1. Бүх өгөгдөл + медиа файлуудыг нэг объект болгон бэлтгэх
 export async function exportFullBackup(): Promise<string> {
   const db = await openDB();
-
   const children = await getStorageData<any[]>("app_children", []);
   const observations = await getStorageData<any[]>("app_observations", []);
   const interviews = await getStorageData<any[]>("app_interviews", []);
 
-  // IndexedDB доторх бүх зураг, бичлэгийн Blob-уудыг унших
   const mediaBlobs: Record<string, string> = {};
   const keys: IDBValidKey[] = await new Promise((resolve, reject) => {
     const tx = db.transaction(MEDIA_STORE, "readonly");
@@ -182,32 +181,20 @@ export async function exportFullBackup(): Promise<string> {
     }
   }
 
-  const backupPayload = {
+  return JSON.stringify({
     version: 1,
     exportedAt: new Date().toISOString(),
     app_children: children,
     app_observations: observations,
     app_interviews: interviews,
     media_blobs: mediaBlobs,
-  };
-
-  return JSON.stringify(backupPayload);
+  });
 }
 
-// 2. .json нөөц файлаас бүх өгөгдөл + зураг, бичлэгийг буцааж сэргээх
-export async function importFullBackup(jsonText: string): Promise<{
-  obsCount: number;
-  intCount: number;
-  childCount: number;
-}> {
+export async function importFullBackup(jsonText: string) {
   const parsed = JSON.parse(jsonText);
-  if (!parsed || typeof parsed !== "object") {
-    throw new Error("Буруу бүтэцтэй нөөц файл байна.");
-  }
-
   const db = await openDB();
 
-  // Медиа файлуудыг эхлээд IndexedDB рүү сэргээх
   if (parsed.media_blobs && typeof parsed.media_blobs === "object") {
     for (const [mediaId, base64Str] of Object.entries(parsed.media_blobs)) {
       if (typeof base64Str === "string" && base64Str.startsWith("data:")) {
@@ -222,42 +209,26 @@ export async function importFullBackup(jsonText: string): Promise<{
     }
   }
 
-  // Суралцагчид, ажиглалт, ярилцлагын өгөгдлийг одоо байгаатай давхцуулахгүй нэгтгэх
-  const existingChildren = await getStorageData<any[]>("app_children", []);
-  const incomingChildren = Array.isArray(parsed.app_children) ? parsed.app_children : [];
-  const childMap = new Map<string, any>();
-  [...existingChildren, ...incomingChildren].forEach((c, idx) => {
-    const key = c.id ? String(c.id) : `${c.name}_${c.group}_${idx}`;
-    childMap.set(key, c);
-  });
-  const mergedChildren = Array.from(childMap.values());
-  if (mergedChildren.length > 0) {
-    await saveStorageData("app_children", mergedChildren);
-  }
-
-  const existingObs = await getStorageData<any[]>("app_observations", []);
-  const incomingObs = Array.isArray(parsed.app_observations) ? parsed.app_observations : [];
-  const obsMap = new Map<string, any>();
-  [...existingObs, ...incomingObs].forEach((o, idx) => {
-    const key = o.id ? String(o.id) : `${o.child}_${o.date}_${o.note}_${idx}`;
-    obsMap.set(key, o);
-  });
-  const mergedObs = Array.from(obsMap.values());
-  await saveStorageData("app_observations", mergedObs);
-
-  const existingInt = await getStorageData<any[]>("app_interviews", []);
-  const incomingInt = Array.isArray(parsed.app_interviews) ? parsed.app_interviews : [];
-  const intMap = new Map<string, any>();
-  [...existingInt, ...incomingInt].forEach((i, idx) => {
-    const key = i.id ? String(i.id) : `${i.child}_${i.date}_${i.note}_${idx}`;
-    intMap.set(key, i);
-  });
-  const mergedInt = Array.from(intMap.values());
-  await saveStorageData("app_interviews", mergedInt);
-
-  return {
-    obsCount: mergedObs.length,
-    intCount: mergedInt.length,
-    childCount: mergedChildren.length,
+  const mergeAndSave = async (key: string, incoming: any[], makeKey: (item: any, idx: number) => string) => {
+    const existing = await getStorageData<any[]>(key, []);
+    const map = new Map<string, any>();
+    [...existing, ...(Array.isArray(incoming) ? incoming : [])].forEach((item, idx) => {
+      map.set(makeKey(item, idx), item);
+    });
+    const merged = Array.from(map.values());
+    if (merged.length > 0) await saveStorageData(key, merged);
+    return merged.length;
   };
+
+  const childCount = await mergeAndSave("app_children", parsed.app_children, (c, i) =>
+    c.id ? String(c.id) : `${c.name}_${c.group}_${i}`
+  );
+  const obsCount = await mergeAndSave("app_observations", parsed.app_observations, (o, i) =>
+    o.id ? String(o.id) : `${o.child}_${o.date}_${o.note}_${i}`
+  );
+  const intCount = await mergeAndSave("app_interviews", parsed.app_interviews, (it, i) =>
+    it.id ? String(it.id) : `${it.child}_${it.date}_${it.note}_${i}`
+  );
+
+  return { obsCount, intCount, childCount };
 }
